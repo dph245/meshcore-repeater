@@ -56,6 +56,13 @@ Services dafür stoppen. Nach Reconnect keine alten wartenden TX nachspielen.
 
 ## 4. Bewusste Livefreigabe – erst nach erfolgreicher Simulation
 
+Vorher die [Forwarding-Analyse](forwarding-analysis.md) beachten: Ein isolierter
+gewöhnlicher REQ-Flood-Test mit 1-/2-Byte-Pfad ist untersucht. Der fixierte Core
+setzt nicht alle Firmware-Payloadregeln durch und scheitert bei TRACE 63→64.
+Keine pauschale Freigabe für unselektierten Netzverkehr daraus ableiten; wenn der
+Testverkehr nicht isolierbar ist, bis zur Klärung dieser Grenzen `simulate` belassen.
+
+
 Nur für den jetzt freigegebenen, beaufsichtigten Test `mode = "repeater"` setzen.
 Ohne Flag muss der Start fehlschlagen, bevor eine Verbindung entsteht:
 

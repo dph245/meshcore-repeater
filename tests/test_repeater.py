@@ -42,12 +42,18 @@ def packet(route=1, path=b"", width=1, payload=b"opaque-message"):
     return pkt
 
 
-def setup_dispatcher(**kwargs):
+def setup_dispatcher(diagnostics=None, **kwargs):
     cfg = config(mode="simulate", **kwargs)
     identity = LocalIdentity()
     radio = SimpleNamespace(_receive_ready=True, generation=0, radio_id="lab", send=AsyncMock())
     events = []
-    backend = Backend(cfg, radio, events.append)
+    def emit(item):
+        if item["event"] in ("tx_simulated", "tx_result"):
+            events.append(item)
+        if diagnostics is not None:
+            diagnostics.append(item)
+
+    backend = Backend(cfg, radio, emit)
     dispatcher = ManagedDispatcher(backend, identity, cfg)
     return dispatcher, radio, events, identity
 
@@ -262,8 +268,16 @@ async def test_simulate_then_observe_over_real_loopback(key_path):
                 stop.set()
                 await asyncio.wait_for(task, 3)
             assert set(peer.commands) <= {p.CMD_AUTH, p.CMD_PING, p.CMD_RX_START}
+            records = [json.loads(line) for line in lines]
+            rx = next(e for e in records if e["event"] == "rx")
+            verdict = [e for e in records if e["event"] == "routing_decision"]
+            assert len(verdict) == 1 and verdict[0]["rx_id"] == rx["rx_id"]
             if mode == "observe":
-                assert all(json.loads(line)["event"] == "rx" for line in lines)
+                assert all(e["event"] in ("rx", "routing_decision") for e in records)
+                assert verdict[0]["decision"] == "policy_blocked"
+                assert verdict[0]["reason"] == "observe_mode"
+            else:
+                assert verdict[0]["decision"] == "forwarded"
     finally:
         await peer.close()
 
@@ -369,3 +383,39 @@ async def test_rx_snapshot_before_reconnect_cannot_replay():
         assert len(events) == 1
     finally:
         await d.close()
+
+
+async def test_simulate_loopback_reconnect_retains_seen_cache(key_path):
+    create_identity(key_path)
+    peer = await Modem().start()
+    cfg = replace(config(mode="simulate", identity_path=str(key_path)),
+                  radios=(RadioConfig("lab", "127.0.0.1", peer.port),), format="jsonl")
+    stop, lines = asyncio.Event(), []
+    task = asyncio.create_task(run(cfg, stop, emit=lines.append))
+    try:
+        for i in range(2):
+            writer = await asyncio.wait_for(peer.ready.get(), 5)
+            writer.write(rx_frame(packet(path=b"\x12" * i).write_to(), -70 - i * 10))
+            await writer.drain()
+            async with asyncio.timeout(4):
+                while sum(json.loads(line)["event"] == "routing_decision" for line in lines) < i + 1:
+                    await asyncio.sleep(.01)
+                if i == 0:
+                    while not any(json.loads(line)["event"] == "tx_simulated" for line in lines):
+                        await asyncio.sleep(.01)
+            writer.close()
+            await writer.wait_closed()
+        records = [json.loads(line) for line in lines]
+        assert [e["decision"] for e in records if e["event"] == "routing_decision"] == ["forwarded", "duplicate"]
+        assert len([e for e in records if e["event"] == "tx_simulated"]) == 1
+        receptions = [e for e in records if e["event"] == "rx"]
+        assert len(receptions) == 2
+        assert receptions[0]["generation"] != receptions[1]["generation"]
+        assert receptions[0]["dedup_key"] == receptions[1]["dedup_key"]
+        assert receptions[0]["raw_sha256"] != receptions[1]["raw_sha256"]
+        assert [e["rssi"] for e in receptions] == [-70, -80]
+        assert set(peer.commands) <= {p.CMD_AUTH, p.CMD_PING, p.CMD_RX_START}
+    finally:
+        stop.set()
+        await asyncio.wait_for(task, 4)
+        await peer.close()

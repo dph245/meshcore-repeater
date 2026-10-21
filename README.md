@@ -125,3 +125,17 @@ Checkliste samt bewusstem Live-TX-Aufruf steht in
 
 [Architektur](docs/architecture.md) · [Sprint-2-Befunde und Tests](docs/sprint-2.md)
 · [historische Sprint-1-Analyse](docs/openhop-core-analysis.md) · [Roadmap](docs/roadmap.md)
+
+## Routingdiagnose und Forwarding-Grenzen
+
+Jedes RX hat nun eine eindeutige `rx_id` und eine `routing_decision` mit belegtem
+Grund oder `unknown`. `dedup_key` zeigt die tatsächlich verwendeten ersten acht
+Bytes der Core-Kennung. `tx_scheduled` protokolliert den ausgewählten Jitter;
+`tx_simulated` erscheint erst nach abgeschlossener simulierter Airtime, mit
+Ursprungskennung, neuem Rohhash und Start-/Endzeit. Planung ist kein TX-Nachweis.
+
+19–22 Hops sind bei 1-/2-Byte-Pfadhashes zulässig; bei 3 Bytes endet ein gewöhnlicher
+Flood-Pfad bei 21. Die Untersuchung enthält außerdem konkrete TRACE- und
+Payloadpolicy-Grenzen des fixierten Core, die vor einer allgemeinen Livefreigabe
+zu beachten sind. Ergebnisse, Logschema, Tests und Einordnung des kontrollierten
+Live-TX: [Forwarding-Analyse](docs/forwarding-analysis.md).

@@ -1,13 +1,16 @@
 """Core forwarding with application-owned task lifetime and backend selection."""
 import asyncio
+import hashlib
 from contextvars import ContextVar
-from datetime import datetime, timezone
 
 from openhop_core.node.dispatcher import Dispatcher
-from openhop_core.protocol.packet_utils import calculate_lora_airtime_ms
+from openhop_core.protocol.packet_utils import calculate_lora_airtime_ms, PathUtils
+from openhop_core.protocol.constants import PATH_HASH_COUNT_MASK, PAYLOAD_TYPE_TRACE
+from .diagnostics import RoutingTrace, routing_trace, DiagnosticPacketFilter, now
 
 from .observer import record
 from .radio import Reception, TxBlockedError
+from .validation import ValidationError, validate_raw, validate_packet, validate_forward_input
 
 _ingress_generation = ContextVar("ingress_generation", default=None)
 
@@ -27,24 +30,49 @@ class Backend:
     def set_rx_callback(self, callback):
         self.callback = callback
 
-    def receive(self, reception):
+    def receive(self, reception, item=None):
+        trace_token = routing_trace.set(RoutingTrace(item or record(reception), self.mode))
         token = _ingress_generation.set(reception.generation)
         try:
             if not self.closed and self.callback is not None:
                 self.callback(reception.data, reception.rssi, reception.snr)
         finally:
             _ingress_generation.reset(token)
+            routing_trace.reset(trace_token)
 
     async def send(self, data):
         if self.closed or self.mode == "observe":
             raise TxBlockedError("Backend is closed or observe-only")
         generation = _ingress_generation.get()
+        trace = routing_trace.get()
+        try:
+            validate_raw(data)
+        except ValidationError as error:
+            if trace is None:
+                trace = RoutingTrace(record(Reception(now(), self.radio.radio_id, data, 0, 0)), self.mode)
+            trace.tx_terminal = True
+            self.emit(trace.event("tx_blocked", decision="tx_validation_failed", reason=error.reason))
+            return None
         if not self.radio._receive_ready or generation != self.radio.generation:
+            if trace is not None:
+                trace.tx_terminal = True
+                self.emit(trace.event("tx_cancelled", decision="policy_blocked",
+                                      reason="connection_changed_or_unavailable"))
             return None  # never replay queued traffic across a reconnect
-        item = record(Reception(datetime.now(timezone.utc).isoformat(),
+        item = record(Reception(now(),
                                 self.radio.radio_id, data, 0, 0))
+        started = now()
         item.update(event="tx_simulated" if self.mode == "simulate" else "tx_result",
-                    mode=self.mode)
+                    mode=self.mode, tx_started_at=started)
+        if trace is not None:
+            item.update(rx_id=trace.received["rx_id"],
+                        original_meshcore_id=trace.received["meshcore_id"],
+                        rx_raw_sha256=trace.received["raw_sha256"],
+                        rx_timestamp=trace.received["timestamp"],
+                        received_hops=trace.received["path_hops"],
+                        received_length=trace.received["length"],
+                        planned_delay_ms=trace.planned.get("planned_delay_ms"),
+                        appended_repeater_hash=trace.planned.get("appended_repeater_hash"))
         if self.mode == "simulate":
             airtime = calculate_lora_airtime_ms(len(data), self.spreading_factor,
                                               self.bandwidth, self.coding_rate,
@@ -54,18 +82,23 @@ class Backend:
             result = {"airtime_ms": airtime}
         else:
             result = await self.radio.send(data)
-        item["success"] = result is not None
+        item.update(success=result is not None, timestamp=now(),
+                    decision="simulated" if self.mode == "simulate" else "tx_confirmed" if result is not None else "unknown",
+                    reason="simulated_airtime_completed" if self.mode == "simulate" else "modem_confirmed" if result is not None else "backend_no_confirmation")
+        item["tx_completed_at"] = item["timestamp"]
+        if trace is not None:
+            trace.tx_terminal = True
         self.emit(item)
         return result
 
 
 class ManagedDispatcher(Dispatcher):
-    """Lifecycle-only overrides; packet routing/timing/dedup stay upstream."""
+    """Lifecycle and diagnostics only; routing/timing/dedup stay upstream."""
 
     def __init__(self, backend, identity, config):
         self.closed = False
         self.tasks = set()
-        super().__init__(backend, log_fn=lambda message: None)
+        super().__init__(backend, log_fn=lambda message: None, packet_filter=DiagnosticPacketFilter())
         self.local_identity = identity
         self.rx_delay_base = config.rx_delay_base
         self.airtime_budget_factor = config.airtime_budget_factor
@@ -81,20 +114,141 @@ class ManagedDispatcher(Dispatcher):
         finally:
             self.tasks.discard(task)
 
-    async def _process_received_packet(self, *args, **kwargs):
+    async def _process_received_packet(self, data, rssi=None, snr=None, **kwargs):
+        trace = routing_trace.get() or RoutingTrace(record(Reception(
+            now(), self.radio.radio.radio_id, data, rssi or 0, snr or 0)), self.radio.mode)
+        trace_token = routing_trace.set(trace)
         generation = _ingress_generation.get()
-        if generation is not None and generation != self.radio.radio.generation:
-            return
         token = _ingress_generation.set(
-            self.radio.radio.generation if _ingress_generation.get() is None
-            else _ingress_generation.get())
+            self.radio.radio.generation if generation is None else generation)
         try:
-            return await self._managed(super()._process_received_packet, *args, **kwargs)
+            if self.closed or (generation is not None and generation != self.radio.radio.generation):
+                trace.decision, trace.reason = "policy_blocked", "closed_or_stale_reception"
+                return
+            if not trace.received["valid"]:
+                trace.decision, trace.reason = "invalid_packet", "core_parser_rejected"
+            elif not self._client_repeat_enabled:
+                trace.decision, trace.reason = "policy_blocked", "core_repeat_disabled"
+            await self._managed(super()._process_received_packet, data, rssi, snr, **kwargs)
+        except asyncio.CancelledError:
+            trace.decision, trace.reason = "policy_blocked", "processing_cancelled"
+            raise
+        except Exception as error:
+            # Exception class only: third-party messages may contain payload data.
+            trace.decision, trace.reason = "internal_error", type(error).__name__
         finally:
-            _ingress_generation.reset(token)
+            try:
+                trace.emit_decision(self.radio.emit)
+            finally:
+                _ingress_generation.reset(token)
+                routing_trace.reset(trace_token)
+
+    def _validation_blocked(self, error):
+        trace = routing_trace.get()
+        decision = "path_limit" if error.reason == "path_limit" else "tx_validation_failed"
+        if trace is not None:
+            trace.decision, trace.reason = decision, error.reason
+            trace.tx_terminal = True
+            self.radio.emit(trace.event("tx_blocked"))
+        else:
+            self.radio.emit(dict(event="tx_blocked", timestamp=now(),
+                                 radio_id=self.radio.radio.radio_id, mode=self.radio.mode,
+                                 decision=decision, reason=error.reason))
+
+    def _build_client_repeat_forward(self, pkt):
+        try:
+            validate_forward_input(pkt, self_public_key=self.local_identity.get_public_key()
+                                   if self.local_identity else None)
+        except ValidationError as error:
+            self._validation_blocked(error)
+            return None
+        forward = super()._build_client_repeat_forward(pkt)
+        if forward is not None:
+            try:
+                validate_packet(forward)
+            except ValidationError as error:
+                self._validation_blocked(error)
+                return None
+        trace = routing_trace.get()
+        if trace is None:
+            return forward
+        if forward is not None:
+            # Inspect the actual Core-built frame, never reconstruct a route.
+            raw = forward.write_to()
+            trace.decision, trace.reason = "forwarded", "core_forward_built"
+            trace.planned.update(planned_hops=forward.get_path_hash_count(),
+                                 planned_length=len(raw), planned_path_bytes=forward.get_path_byte_len(),
+                                 planned_path_hex=bytes(forward.path).hex(),
+                                 planned_raw_sha256=hashlib.sha256(raw).hexdigest(),
+                                 planned_meshcore_id=forward.calculate_packet_hash().hex())
+            if pkt.is_route_flood():
+                trace.planned["appended_repeater_hash"] = bytes(forward.path[len(pkt.path):]).hex()
+        elif pkt.is_route_flood() and self.local_identity is not None and PathUtils.is_path_at_max_hops(pkt.path_len):
+            trace.decision = "hop_limit" if pkt.get_path_hash_count() == PATH_HASH_COUNT_MASK else "path_limit"
+            trace.reason = "core_flood_path_capacity"
+        elif self._is_transit_direct_not_next_hop(pkt):
+            trace.decision, trace.reason = "not_forwardable", "core_direct_not_next_hop"
+        elif pkt.is_route_direct() and not pkt.get_path_hash_count() and pkt.get_payload_type() != PAYLOAD_TYPE_TRACE:
+            trace.decision, trace.reason = "not_forwardable", "core_direct_path_exhausted"
+        else:
+            trace.decision, trace.reason = "unknown", "core_builder_returned_none"
+        return forward
+
+    async def _dispatch(self, pkt):
+        await super()._dispatch(pkt)
+        trace = routing_trace.get()
+        if trace is not None and pkt.is_route_flood() and pkt.is_marked_do_not_retransmit():
+            trace.decision, trace.reason = "policy_blocked", "core_marked_do_not_retransmit"
+
+    def _client_repeat_delay_ms(self, pkt):
+        delay = super()._client_repeat_delay_ms(pkt)
+        trace = routing_trace.get()
+        if trace is not None:
+            trace.planned["planned_delay_ms"] = delay
+            self.radio.emit(trace.event("tx_scheduled", reason="core_jitter_selected"))
+        return delay
+
+    async def send_packet(self, packet, **kwargs):
+        trace = routing_trace.get()
+        try:
+            validate_packet(packet)
+        except ValidationError as error:
+            self._validation_blocked(error)
+            return False
+        try:
+            result = await super().send_packet(packet, **kwargs)
+        except Exception as error:
+            if trace is not None:
+                trace.tx_terminal = True
+                self.radio.emit(trace.event("tx_failed", decision="internal_error",
+                                           reason=type(error).__name__))
+            raise
+        if trace is not None and not trace.tx_terminal:
+            trace.tx_terminal = True
+            self.radio.emit(trace.event("tx_failed", decision="unknown",
+                                       reason="core_send_returned_without_backend_result"))
+        return result
 
     async def _client_repeat_transmit(self, *args, **kwargs):
-        return await self._managed(super()._client_repeat_transmit, *args, **kwargs)
+        trace = routing_trace.get()
+        if trace is not None:
+            trace.stage = "tx"
+        cancelled = False
+        try:
+            return await self._managed(super()._client_repeat_transmit, *args, **kwargs)
+        except asyncio.CancelledError:
+            cancelled = True
+            raise
+        finally:
+            if trace is not None and not trace.tx_terminal:
+                trace.tx_terminal = True
+                if self.closed or cancelled:
+                    self.radio.emit(trace.event("tx_cancelled", decision="policy_blocked",
+                                               reason="dispatcher_closed" if self.closed else "task_cancelled"))
+                else:
+                    # Core may have swallowed an exception; do not invent its cause.
+                    self.radio.emit(trace.event("tx_failed", decision="unknown",
+                                               reason="core_transmit_ended_without_result"))
 
     async def close(self):
         self.closed = True

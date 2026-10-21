@@ -60,3 +60,14 @@ Bekannte Grenzen: blockierender OS-DNS-Resolver, RX-Verlust in Handshake/Reconne
 kein verlustfreies Replay, kein begrenzter RX-Task-Pool und kein Log-Backpressure.
 Die Kopplung an private Core-Hooks erfordert beim Dependency-Update erneut die
 Prüfung sämtlicher Socket-Schreibpfade und Lifecycle-Tests.
+
+## Diagnosekontext
+
+`Reception.rx_id` verbindet jede einzelne RX-Beobachtung über einen ContextVar
+mit Routingentscheidung, geplantem Forward und TX-Ergebnis. Eine PacketFilter-
+Unterklasse beobachtet den tatsächlichen Upstream-Dedup-Rückgabewert; die
+Dispatcherunterklasse beobachtet Builder, PathUtils, Jitterwahl und Sendresultat.
+Protokollentscheidungen werden nicht ersetzt. Nicht eindeutige Gründe heißen
+`unknown`; Exception-Texte mit möglichen Payloads werden nicht ausgegeben.
+Das vollständige Ereignisschema und die neu untersuchten Protokollgrenzen stehen
+in [forwarding-analysis.md](forwarding-analysis.md).

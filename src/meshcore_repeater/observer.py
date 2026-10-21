@@ -16,7 +16,7 @@ def record(reception):
     data = result.pop("data")
     result.update(length=len(data), valid=False, packet_type=None, routing_mode=None,
                   packet_hash=None, error=None, event="rx", raw_sha256=hashlib.sha256(data).hexdigest(),
-                  meshcore_id=None, packet_type_name=None, routing_name=None,
+                  meshcore_id=None, dedup_key=None, path_bytes=None, packet_type_name=None, routing_name=None,
                   path_hex=None, path_length_encoded=None, path_hash_size=None,
                   path_hops=None, payload_length=None, transport_codes=None)
     packet = Packet()
@@ -26,6 +26,8 @@ def record(reception):
                       routing_mode=packet.get_route_type(),
                       packet_hash=packet.calculate_packet_hash().hex(),
                       meshcore_id=packet.calculate_packet_hash().hex(),
+                      dedup_key=packet.calculate_packet_hash().hex()[:16],
+                      path_bytes=packet.get_path_byte_len(),
                       packet_type_name=_name("PAYLOAD_TYPE_", packet.get_payload_type()),
                       routing_name=_name("ROUTE_TYPE_", packet.get_route_type()),
                       path_hex=bytes(packet.path).hex(), path_length_encoded=packet.path_len,
@@ -40,7 +42,7 @@ def record(reception):
 def format_record(item, output_format):
     if output_format == "jsonl" or item.get("event") != "rx":
         return json.dumps(item, ensure_ascii=True, allow_nan=False)
-    return (f"{item['timestamp']} radio={item['radio_id']} RSSI={item['rssi']}dBm "
+    return (f"{item['timestamp']} radio={item['radio_id']} rx_id={item['rx_id']} RSSI={item['rssi']}dBm "
             f"SNR={item['snr']:.1f}dB length={item['length']} "
             f"type={item['packet_type']} route={item['routing_mode']} "
             f"meshcore_id={item['meshcore_id']} raw_sha256={item['raw_sha256']} "

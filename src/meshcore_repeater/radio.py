@@ -1,5 +1,8 @@
 """Small, commit-pinned safety/metadata adapter around the upstream TCP driver."""
-from dataclasses import dataclass
+from .validation import validate_raw, ValidationError
+
+from dataclasses import dataclass, field
+from uuid import uuid4
 from datetime import datetime, timezone
 import logging
 import socket
@@ -27,6 +30,7 @@ class Reception:
     rssi: int
     snr: float
     generation: int | None = None
+    rx_id: str = field(default_factory=lambda: uuid4().hex)
 
 
 class RxOnlyRadio(TCPLoRaRadio):
@@ -136,6 +140,10 @@ class RepeaterRadio(RxOnlyRadio):
     async def send(self, data):
         if not self._tx_armed or not self._receive_ready:
             raise TxBlockedError("RF TX is disarmed or disconnected")
+        try:
+            validate_raw(data)
+        except ValidationError as error:
+            raise TxBlockedError("TX validation failed: " + error.reason) from None
         self._sending_generation = self.generation
         try:
             return await TCPLoRaRadio.send(self, data)
@@ -160,6 +168,10 @@ class RepeaterRadio(RxOnlyRadio):
                     or (cmd == CMD_TX_REQUEST and not 1 <= len(payload) <= 255)):
                 raise TxBlockedError("Invalid or disarmed RF command")
             if cmd == CMD_TX_REQUEST:
+                try:
+                    validate_raw(payload)
+                except ValidationError as error:
+                    raise TxBlockedError("TX validation failed: " + error.reason) from None
                 if not self._cad_clear or self._sending_generation != self.generation:
                     raise TxBlockedError("TX requires clear CAD on the current connection")
                 self._cad_clear = False

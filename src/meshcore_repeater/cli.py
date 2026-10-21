@@ -10,6 +10,7 @@ from .observer import format_record, record
 from .radio import RxOnlyRadio, RepeaterRadio
 from .identity import create_identity, load_identity
 from .repeater import Backend, ManagedDispatcher
+from .diagnostics import RoutingTrace
 
 
 async def run(config, stop, *, factory=None, emit=print, enable_rf_tx=False):
@@ -44,7 +45,10 @@ async def run(config, stop, *, factory=None, emit=print, enable_rf_tx=False):
                 item["mode"] = config.mode
                 emit(format_record(item, config.format))
                 if backend is not None and backend.callback is not None:
-                    backend.receive(rx)
+                    backend.receive(rx, item)
+                elif config.mode == "observe":
+                    trace = RoutingTrace(item, config.mode, "policy_blocked", "observe_mode")
+                    trace.emit_decision(lambda event: emit(format_record(event, config.format)))
 
             options = {"allow_rf_tx": True} if config.mode == "repeater" else {}
             radio = factory(radio_id=entry.id, host=entry.host, port=entry.port,
