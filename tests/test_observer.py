@@ -30,7 +30,9 @@ def rx_frame(data, rssi=-80, snr=25):
 
 class Modem:
     """Loopback-only binary protocol peer. Records every outbound command."""
-    def __init__(self):
+    def __init__(self, allow_tx=False):
+        self.allow_tx = allow_tx
+        self.frames = []
         self.commands = []
         self.writers = []
         self.tasks = set()
@@ -53,10 +55,16 @@ class Modem:
                 cmd = header[1]
                 assert header + tail == p.build_frame(cmd, tail[:-2])
                 self.commands.append(cmd)
+                self.frames.append((cmd, tail[:-2]))
                 replies = {p.CMD_PING: p.CMD_PONG, p.CMD_AUTH: p.CMD_AUTH_OK,
                            p.CMD_RX_START: p.CMD_RX_STARTED}
+                if self.allow_tx:
+                    replies.update({p.CMD_CAD_REQUEST: p.CMD_CAD_RESP, p.CMD_TX_REQUEST: p.CMD_TX_DONE})
                 assert cmd in replies, f"Forbidden command reached modem: {cmd}"
-                writer.write(p.build_frame(replies[cmd]))
+                payload = b"\x00" if cmd == p.CMD_CAD_REQUEST else b""
+                if cmd == p.CMD_TX_REQUEST:
+                    payload = struct.pack("<I", 100000)
+                writer.write(p.build_frame(replies[cmd], payload))
                 await writer.drain()
                 if cmd == p.CMD_RX_START:
                     await self.ready.put(writer)
@@ -173,28 +181,9 @@ async def test_tcp_rx_burst_reconnect_and_shutdown(modem):
     assert received.empty()
 
 
-async def test_two_radios_keep_both_observations(modem):
-    other = await Modem().start()
-    stop = asyncio.Event()
-    lines = []
-    config = Config((RadioConfig("a", "127.0.0.1", modem.port),
-                     RadioConfig("b", "127.0.0.1", other.port)), "jsonl")
-    task = asyncio.create_task(run(config, stop, emit=lines.append))
-    try:
-        for peer in (modem, other):
-            writer = await asyncio.wait_for(peer.ready.get(), 2)
-            writer.write(rx_frame(mesh_packet()))
-            await writer.drain()
-        async with asyncio.timeout(2):
-            while len(lines) < 2:
-                await asyncio.sleep(.01)
-        records = [json.loads(line) for line in lines]
-        assert {r["radio_id"] for r in records} == {"a", "b"}
-        assert len({r["packet_hash"] for r in records}) == 1
-    finally:
-        stop.set()
-        await asyncio.wait_for(task, 3)
-        await other.close()
+def test_single_radio_scope():
+    with pytest.raises(ValueError, match="exactly one"):
+        Config((RadioConfig("a", "127.0.0.1"), RadioConfig("b", "127.0.0.2")))
 
 
 @pytest.mark.parametrize("sig", [signal.SIGINT, signal.SIGTERM])

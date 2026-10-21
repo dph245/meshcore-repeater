@@ -26,12 +26,14 @@ class Reception:
     data: bytes
     rssi: int
     snr: float
+    generation: int | None = None
 
 
 class RxOnlyRadio(TCPLoRaRadio):
     def __init__(self, *, radio_id, on_receive, **kwargs):
         super().__init__(**kwargs)
         self._receive_ready = False
+        self.generation = 0
         self.radio_id = radio_id
         self.on_receive = on_receive
 
@@ -80,11 +82,12 @@ class RxOnlyRadio(TCPLoRaRadio):
         self.last_signal_rssi = signal_rssi
         self._rx_count += 1
         observation = Reception(datetime.now(timezone.utc).isoformat(), self.radio_id,
-                                bytes(payload[6:]), rssi, snr_x10 / 10.0)
+                                bytes(payload[6:]), rssi, snr_x10 / 10.0, self.generation)
         if self._event_loop and not self._stop_event.is_set():
             self._event_loop.call_soon_threadsafe(self.on_receive, observation)
 
     def _close_sock(self):
+        self.generation += 1
         self._receive_ready = False
         super()._close_sock()
 
@@ -114,3 +117,55 @@ class RxOnlyRadio(TCPLoRaRadio):
                 raise RuntimeError("TCP RX worker did not stop")
         self._close_sock()
         self._initialized = False
+
+
+class RepeaterRadio(RxOnlyRadio):
+    """Explicitly armed TCP TX; configuration/reset commands remain forbidden."""
+
+    def __init__(self, *, allow_rf_tx=False, **kwargs):
+        if allow_rf_tx is not True:
+            raise TxBlockedError("Repeater radio requires explicit RF TX authorization")
+        self._tx_armed = True
+        self._cad_clear = False
+        self._sending_generation = None
+        super().__init__(**kwargs)
+
+    def disarm(self):
+        self._tx_armed = False
+
+    async def send(self, data):
+        if not self._tx_armed or not self._receive_ready:
+            raise TxBlockedError("RF TX is disarmed or disconnected")
+        self._sending_generation = self.generation
+        try:
+            return await TCPLoRaRadio.send(self, data)
+        finally:
+            self._sending_generation = None
+            self._cad_clear = False
+
+    async def _perform_cad(self, timeout=1.0):
+        from openhop_core.hardware.protocol_constants import CMD_CAD_REQUEST, CMD_CAD_RESP
+        self._cad_clear = False
+        response = await self._send_command(CMD_CAD_REQUEST, b"", CMD_CAD_RESP, timeout=timeout)
+        self._cad_clear = response == b"\x00"
+        return not self._cad_clear
+
+    def _sock_write(self, data):
+        from openhop_core.hardware.protocol_constants import CMD_TX_REQUEST, CMD_CAD_REQUEST
+        if len(data) >= 6 and data[1] in (CMD_TX_REQUEST, CMD_CAD_REQUEST):
+            cmd, payload = data[1], data[4:-2]
+            if (not self._tx_armed or not self._receive_ready or self._stop_event.is_set()
+                    or data != build_frame(cmd, payload)
+                    or (cmd == CMD_CAD_REQUEST and payload)
+                    or (cmd == CMD_TX_REQUEST and not 1 <= len(payload) <= 255)):
+                raise TxBlockedError("Invalid or disarmed RF command")
+            if cmd == CMD_TX_REQUEST:
+                if not self._cad_clear or self._sending_generation != self.generation:
+                    raise TxBlockedError("TX requires clear CAD on the current connection")
+                self._cad_clear = False
+            return TCPLoRaRadio._sock_write(self, data)
+        return super()._sock_write(data)
+
+    def cleanup(self):
+        self.disarm()
+        super().cleanup()

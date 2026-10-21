@@ -19,6 +19,35 @@ class Config:
     radios: tuple[RadioConfig, ...]
     format: str = "human"
     heartbeat_interval: float = 15.0
+    mode: str = "observe"
+    name: str = "meshcore-repeater"
+    identity_path: str = "~/.local/share/meshcore-repeater/identity.key"
+    spreading_factor: int = 8
+    bandwidth: int = 62500
+    coding_rate: int = 8
+    preamble_length: int = 8
+    rx_delay_base: float = 0.0
+    airtime_budget_factor: float = 99.0
+
+    def __post_init__(self):
+        if self.mode not in ("observe", "simulate", "repeater"):
+            raise ValueError("Invalid operating mode")
+        if len(self.radios) != 1:
+            raise ValueError("Sprint 2 requires exactly one radio")
+        if not _text(self.name) or len(self.name.encode()) > 32 or not _text(self.identity_path):
+            raise ValueError("Invalid repeater name or identity path")
+        for value, low, high in ((self.spreading_factor, 5, 12),
+                                 (self.bandwidth, 7800, 500000),
+                                 (self.coding_rate, 5, 8), (self.preamble_length, 4, 65535)):
+            if type(value) is not int or not low <= value <= high:
+                raise ValueError("Invalid airtime profile")
+        if (type(self.rx_delay_base) not in (int, float)
+                or not math.isfinite(self.rx_delay_base) or not 0 <= self.rx_delay_base <= 20):
+            raise ValueError("Invalid rx_delay_base")
+        if (type(self.airtime_budget_factor) not in (int, float)
+                or not math.isfinite(self.airtime_budget_factor)
+                or not 1 <= self.airtime_budget_factor <= 9999):
+            raise ValueError("Invalid airtime_budget_factor")
 
 
 def _keys(data, allowed):
@@ -39,7 +68,7 @@ def _seconds(value):
 def load_config(path: str | Path) -> Config:
     with open(path, "rb") as stream:
         data = tomllib.load(stream)
-    _keys(data, ("radios", "format", "heartbeat_interval"))
+    _keys(data, Config.__dataclass_fields__)
     fmt = data.get("format", "human")
     heartbeat = data.get("heartbeat_interval", 15.0)
     if fmt not in ("human", "jsonl") or not _seconds(heartbeat):
@@ -62,4 +91,4 @@ def load_config(path: str | Path) -> Config:
         if any(r.id == radio.id or (r.host, r.port) == (radio.host, radio.port) for r in radios):
             raise ValueError("Radio ids and TCP endpoints must be unique")
         radios.append(radio)
-    return Config(tuple(radios), fmt, heartbeat)
+    return Config(radios=tuple(radios), **{k: v for k, v in data.items() if k != "radios"})

@@ -1,10 +1,27 @@
-# meshcore-repeater – Sprint 1
+# meshcore-repeater – Sprint 2
 
-Lokal testbarer RX-only-Beobachter für OpenHop-TCP-Modems unter Linux/Raspberry Pi.
-Python ≥ 3.11, asyncio, TOML und die unveränderte externe Bibliothek `openhop_core`.
-Der MeshCore-Paketparser und die Hashberechnung stammen vollständig aus der Bibliothek.
+Single-Radio-Software-Repeater für Linux/Raspberry Pi mit unverändertem
+`openhop_core` (Commit `e07722ea96093752ac8b3c6772d653f8b68224bf`).
+Flood-, Direct- und TRACE-Weiterleitung, MeshCore-Parser, Identität, Duplikatfilter
+und TX-Timing stammen aus dem Core. Der Standardmodus bleibt **observe**.
+Genau ein TCP-Modem ist zulässig; das zweite Modem bleibt unabhängig im bisherigen
+OpenHop-Repeaterbetrieb. Die vorhandene `config.local.toml` wurde nicht geändert.
 
-## Installation und Tests
+| Modus | Verarbeitung | TCP-Modem |
+|---|---|---|
+| `observe` | Alle Empfänge protokollieren, kein Dispatcher/Schlüssel nötig | Nur AUTH, PING, RX_START |
+| `simulate` | Vollständiger hier implementierter Forwardingpfad mit Identität, Routing, Dedup und Timing; TX als Logereignis mit simulierter Airtime | Derselbe technisch gesperrte RX-only-Adapter |
+| `repeater` | Derselbe Forwardingpfad mit echtem TCP-TX-Backend | Zusätzlich CAD und TX, nur mit Freigabe und eindeutig freiem Kanal |
+
+`mode = "repeater"` allein aktiviert **keinen** Sendebetrieb. Jeder Start benötigt
+zusätzlich `--enable-rf-tx` und eine vorher separat initialisierte Schlüsseldatei.
+Es gibt keinen Hot-Reload: Moduswechsel = Ctrl-C, vollständiges Prozessende,
+Konfiguration ändern, neu starten. Wartende TX werden verworfen. Niemand muss
+bestehende Dienste stoppen oder Firmware ändern, um die lokale Testsuite auszuführen.
+
+## Installation und lokale Tests
+
+Python ≥ 3.11; geprüft mit Python 3.13.5 auf Linux:
 
 ```sh
 python3 -m venv .venv
@@ -14,63 +31,97 @@ python -m pytest -q
 meshcore-repeater --config config.example.toml --check-config
 ```
 
-Die Installation benötigt Git und Internet. `pyproject.toml` fixiert openhop_core
-1.1.3 auf Commit `e07722ea96093752ac8b3c6772d653f8b68224bf`.
-Tests benutzen ausschließlich simulierte Modems auf `127.0.0.1` mit dynamischen
-Ports. Es werden keine Geräte gesucht oder angesprochen. Eine Test-Sandbox muss
-Loopback-Sockets erlauben. Geprüfte Umgebung: Linux, Python 3.13.5.
+Installation benötigt Git/Internet. Die Tests verwenden nur In-Memory-Backends
+und dynamische Loopback-TCP-Ports. Auch der Test für `repeater` sendet ausschließlich
+Bytes an einen lokalen Protokollsimulator. Temporäre Testschlüssel werden entfernt.
+Testresultate und Quellenbefunde: [Sprint-2-Analyse](docs/sprint-2.md).
 
-## Beobachten
+## Sichere Inbetriebnahme
+
+Eine neue lokale Konfiguration aus `config.example.toml` anlegen, sofern noch keine
+existiert. Eine vorhandene Konfiguration nicht überschreiben. Adresse/Port genau
+des freigegebenen Labormodems eintragen, `mode = "observe"` belassen und offline prüfen:
 
 ```sh
-cp config.example.toml config.local.toml
-# In config.local.toml Host und Port des eigenen Labormodems eintragen.
+meshcore-repeater --config config.local.toml --check-config
+```
+
+Erst nach bewusster Auswahl des freien Labormodems verbindet dieser Aufruf:
+
+```sh
 meshcore-repeater --config config.local.toml
 ```
 
-Das Modem muss bereits mit passenden MeshCore-Funkparametern eingerichtet sein.
-Dieses Programm übernimmt dessen vorhandene Einstellungen und sendet kein
-`SET_CONFIG`. Es aktiviert nur den Empfang (`RX_START`). Die vom Basistreiber
-beim Konstruktor geloggten Frequenz-/Leistungswerte sind dessen Defaults,
-keine ausgelesenen oder angewandten Modemeinstellungen.
+Das Programm schreibt **keine Funkkonfiguration**, weder beim Start noch beim
+Reconnect. Die TOML-Angaben `spreading_factor`, `bandwidth`, `coding_rate` und
+`preamble_length` beschreiben bestehende Einstellungen nur für Airtime/Jitter.
+Die Treiber-Konstruktorlogs zeigen Defaultwerte, keine ausgelesenen Einstellungen.
+`airtime_budget_factor = 99` ergibt einen Core-Budgetanteil von 1%; dies ist keine
+automatische Prüfung der örtlichen Funkvorschriften oder der realen Duty-Cycle.
 
-Optional `format = "jsonl"` wählen. Beobachtungen gehen nach stdout,
-Betriebs-/Reconnect-Meldungen nach stderr. Jede Beobachtung enthält UTC-Zeit
-am Host, Radio-ID, RSSI in dBm, SNR in dB, Länge in Bytes, numerischen Pakettyp,
-Routingmodus und den Bibliotheks-Pakethash. Routing: 0 Transport-Flood,
-1 Flood, 2 Direct, 3 Transport-Direct. `valid` bezeichnet erfolgreiches
-strukturelles Parsen, keine Signaturprüfung oder Entschlüsselung.
-Ungültige Mesh-Pakete werden mit Fehlergrund ausgegeben; defekte Modemrahmen
-werden vom Treiber verworfen. Duplikate bleiben als einzelne Beobachtungen erhalten.
+Für Simulation oder späteren Livebetrieb einmal **offline** initialisieren:
 
-Für Authentifizierung `token_env = "OPENHOP_MODEM_TOKEN"` setzen und die Variable
-außerhalb des Repositorys bereitstellen. Eine ausdrücklich konfigurierte, fehlende
-oder leere Variable führt vor dem Verbindungsaufbau zum Fehler. Keine Schlüssel
-werden benötigt oder erzeugt. Weitere `[[radios]]`-Tabellen erlauben getrennte
-RX-Beobachtung mehrerer Modems; IDs und Endpunkte müssen eindeutig sein.
+```sh
+meshcore-repeater --config config.local.toml --init-identity
+```
 
-`connect_timeout` und `heartbeat_interval` sind Sekunden (0.05–300).
-Reconnect erfolgt nach 1, 2, 5, 10 und 30 Sekunden, danach alle 30 Sekunden.
-Ein Ping prüft auch TCP-Verbindungen ohne RF-Verkehr; nach drei Sekunden ohne
-Antwort wird die Verbindung für Reconnect geschlossen. SIGINT/Ctrl-C und SIGTERM
-beenden den Beobachter, schließen Sockets und warten auf die RX-Threads.
-Ein laufender Initialisierungsversuch wird vor Cleanup abgeschlossen; DNS-Auflösung
-unterliegt den Resolver-Zeitgrenzen des Betriebssystems.
+Diese Aktion öffnet kein Modem und beendet sich anschließend. Standardpfad:
+`~/.local/share/meshcore-repeater/identity.key`, außerhalb des Repositorys.
+Das Verzeichnis muss dem Benutzer gehören und Modus 0700 haben, die Datei 0600.
+Vorhandene Schlüssel werden nie überschrieben oder bei Lesefehlern neu erzeugt.
+Symlinks, Hardlinks, falsche Eigentümer/Rechte und ungültige Schlüssel werden
+abgewiesen. Neue Schlüssel sind 32-Byte-Seeds; lesbar sind auch explizit lokal
+bereitgestellte 64-Byte-MeshCore-Expanded-Keys. Kein Hex-Text/JSON-Import.
+Schlüssel privat außerhalb von Git sichern; ohne Backup ändert Verlust die
+Routingidentität. Es gibt keine Passphrase-Verschlüsselung oder Hardware-Keybox.
 
-## RX-only-Zusage und Grenzen
+Danach `mode = "simulate"` setzen und regulär starten. `tx_simulated` zeigt
+Weiterleitungen ohne RF-TX. `name` ist der lokale Betriebsname im Startup-Log;
+Sprint 2 sendet keine automatischen Advertisements. Der öffentliche Schlüssel
+erscheint im Startup-Log, private Schlüssel und Modemtoken niemals.
+`token_env` benennt optional eine externe Umgebungsvariable; fehlt sie oder ist
+sie leer, bricht der Start vor jeder Verbindung ab.
 
-`RxOnlyRadio.send()` lehnt TX ab. Zusätzlich prüft `_sock_write()` jeden
-vollständigen ausgehenden Rahmen: Erlaubt sind ausschließlich AUTH mit dem
-konfigurierten Token, PING und RX_START ohne Payload. Alle anderen Befehle,
-fehlerhaften Rahmen und angehängten Zweitrahmen werden abgewiesen. Diese Sperre
-wirkt auch bei Initialisierung, Wiederverbindung und direktem `_send_command()`.
-Es gibt keinen Konfigurationsschalter zum Aktivieren von TX.
+## Logs und Paketkennungen
 
-Die Zusage gilt für diesen Prozess mit der fixierten Bibliothek und dem geprüften
-Modemprotokoll. Sie kann weder andere Clients noch eigenständige/veränderte
-Modemfirmware am Senden hindern. Ein Hardwaretest wurde nicht durchgeführt.
-Der Beobachter enthält absichtlich keine MeshNode-Handler mit automatischen Antworten.
-Er ist noch kein sendender Repeater.
+`format = "jsonl"` liefert strukturierte Ereignisse auf stdout, Betriebslogs gehen
+nach stderr. RX enthält Zeit, Radio-ID, Verbindungsgeneration, RSSI/SNR, Rohgröße,
+numerischen und benannten Pakettyp/Routingmodus, Pfadhex, kodierte Pfadlänge,
+Hashbreite, Hopzahl, Payloadlänge, Transportcodes und:
 
-[Architektur](docs/architecture.md) · [API-Analyse und offene Punkte](docs/openhop-core-analysis.md)
-· [Roadmap](docs/roadmap.md)
+- `raw_sha256`: vollständiger SHA-256 über alle empfangenen Mesh-Paketbytes.
+- `meshcore_id`: originaler `Packet.calculate_packet_hash()`; `packet_hash` bleibt
+  als kompatibles Alias erhalten. Diese Kennung ist keine Signaturprüfung.
+
+Bei gewöhnlichen Paketen ignoriert MeshCore Routingpfad und Transportcodes.
+Identische Payloads mit unterschiedlich langem Pfad können daher dieselbe
+MeshCore-ID, aber unterschiedliche Rohgrößen und Rohhashes besitzen. TRACE
+bezieht dagegen die kodierte Pfadlänge ein. Ein Regressionstest reproduziert
+beide Fälle. Die früher beobachteten konkreten Bytes liegen diesem Sprint nicht
+als Fixture vor; ihre individuelle Ursache ist deshalb nicht nachgewiesen.
+`valid` bedeutet ausschließlich erfolgreiches strukturelles Parsen.
+Rohpayloads/entschlüsselte Nachrichten werden nicht geloggt. Jeder Empfang bleibt
+sichtbar, auch wenn der Dispatcher seine Weiterleitung als Duplikat unterdrückt.
+
+## Grenzen und Hardwarefreigabe
+
+Dies ist ein transparenter Forwarding-Repeater, kein vollständiger Ersatz für
+sämtliche MeshCore-Repeater-Firmwaredienste: keine Advert-/Discovery-Automatik,
+Login-/Admin-/Telemetry-Server, lokale Nachrichtenentschlüsselung oder Region-ACLs.
+Transportcodes werden gemäß Core weitergetragen; keine administrierte Scope-Policy.
+Duplikatfenster: 30 Sekunden, nur RAM; Prozessneustart leert es. Paketfluten und
+langsame Logsenken sind noch nicht durch begrenzte Queues abgesichert.
+Simulation bildet keine RF-Kollisionen, CAD, Empfang während eigenem TX oder
+Modemfirmware ab. Single-Radio-Betrieb hat zwangsläufig Empfangslücken während TX.
+
+Die RX-only-Sperre gilt für diesen Prozess und den fixierten Treiber; fremde Clients
+oder autonome Modemfirmware liegen außerhalb dieser Sperre. Ein bereits ans Modem
+übergebenes TX kann beim Shutdown nicht zurückgerufen werden. Neue/ausstehende
+Sendungen werden gesperrt, Tasks beendet und der RX-Thread gejoint.
+
+**Noch kein Hardwaretest und keine reale Funkübertragung durchgeführt.** Die konkrete
+Checkliste samt bewusstem Live-TX-Aufruf steht in
+[Erster Hardwaretest](docs/hardware-test.md).
+
+[Architektur](docs/architecture.md) · [Sprint-2-Befunde und Tests](docs/sprint-2.md)
+· [historische Sprint-1-Analyse](docs/openhop-core-analysis.md) · [Roadmap](docs/roadmap.md)

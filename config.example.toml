@@ -1,11 +1,24 @@
-# Copy to config.local.toml and select an already configured lab modem.
-format = "human" # or "jsonl"
+# Exactly one modem. The second OpenHop modem remains independently operated.
+mode = "observe" # observe | simulate | repeater
+name = "meshcore-repeater"
+identity_path = "~/.local/share/meshcore-repeater/identity.key"
+format = "jsonl" # human | jsonl
 heartbeat_interval = 15.0
+
+# Airtime estimation ONLY: match the modem's existing settings.
+# These values are never written to the modem.
+spreading_factor = 8
+bandwidth = 62500 # Hz
+coding_rate = 8 # denominator: 5 means 4/5, 8 means 4/8
+preamble_length = 8
+rx_delay_base = 0.0 # upstream default: no reception-quality hold
+# Upstream airtime bucket fraction = 1 / (1 + factor); 99 -> 1%.
+airtime_budget_factor = 99.0
 
 [[radios]]
 id = "heltec-lab"
 host = "127.0.0.1"
 port = 5055
 connect_timeout = 3.0
-# Optional: name of an environment variable; never put the token here.
+# Optional environment variable name, never a literal credential:
 # token_env = "OPENHOP_MODEM_TOKEN"

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "meshcore-repeater"
-version = "0.1.0"
-description = "RX-only OpenHop TCP observer for Linux"
+version = "0.2.0"
+description = "Single-radio MeshCore forwarder with observe and simulation modes"
 requires-python = ">=3.11"
 dependencies = [
   "openhop_core @ git+https://github.com/openhop-dev/openhop_core.git@e07722ea96093752ac8b3c6772d653f8b68224bf",

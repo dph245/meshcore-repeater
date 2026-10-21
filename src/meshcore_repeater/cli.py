@@ -7,12 +7,23 @@ import signal
 
 from .config import load_config
 from .observer import format_record, record
-from .radio import RxOnlyRadio
+from .radio import RxOnlyRadio, RepeaterRadio
+from .identity import create_identity, load_identity
+from .repeater import Backend, ManagedDispatcher
 
 
-async def run(config, stop, *, factory=RxOnlyRadio, emit=print):
+async def run(config, stop, *, factory=None, emit=print, enable_rf_tx=False):
+    if config.mode == "repeater" and not enable_rf_tx:
+        raise ValueError("repeater requires --enable-rf-tx on every start")
+    if enable_rf_tx and config.mode != "repeater":
+        raise ValueError("--enable-rf-tx requires mode=repeater")
+    identity = load_identity(config.identity_path) if config.mode != "observe" else None
+    if factory is None:
+        factory = RepeaterRadio if config.mode == "repeater" else RxOnlyRadio
     loop = asyncio.get_running_loop()
     radios = []
+    dispatcher = None
+    maintenance = None
     # Validate all credentials before opening any endpoint.
     tokens = {}
     for entry in config.radios:
@@ -24,10 +35,28 @@ async def run(config, stop, *, factory=RxOnlyRadio, emit=print):
         for entry in config.radios:
             if stop.is_set():
                 break
+            backend = None
+
+            def receive(rx):
+                if stop.is_set():
+                    return
+                item = record(rx)
+                item["mode"] = config.mode
+                emit(format_record(item, config.format))
+                if backend is not None and backend.callback is not None:
+                    backend.receive(rx)
+
+            options = {"allow_rf_tx": True} if config.mode == "repeater" else {}
             radio = factory(radio_id=entry.id, host=entry.host, port=entry.port,
                             connect_timeout=entry.connect_timeout, token=tokens[entry.id],
-                            on_receive=lambda rx: emit(format_record(record(rx), config.format)))
+                            on_receive=receive, **options)
             radios.append(radio)
+            if identity is not None:
+                backend = Backend(config, radio, lambda item: emit(format_record(item, config.format)))
+                dispatcher = ManagedDispatcher(backend, identity, config)
+                maintenance = asyncio.create_task(dispatcher.run_forever())
+                emit(format_record(dict(event="startup", mode=config.mode, name=config.name,
+                                        public_key=identity.get_public_key().hex()), config.format))
             radio.set_event_loop(loop)
             # Cancellation must not race cleanup against begin() spawning a worker.
             startup = asyncio.create_task(asyncio.to_thread(radio.begin))
@@ -42,37 +71,54 @@ async def run(config, stop, *, factory=RxOnlyRadio, emit=print):
             except TimeoutError:
                 await asyncio.gather(*(radio.heartbeat() for radio in radios))
     finally:
-        results = await asyncio.gather(*(asyncio.to_thread(r.cleanup) for r in radios),
-                                       return_exceptions=True)
-        for result in results:
-            if isinstance(result, BaseException):
-                raise result
+        for radio in radios:
+            if isinstance(radio, RepeaterRadio):
+                radio.disarm()
+        try:
+            if dispatcher is not None:
+                await dispatcher.close()
+            if maintenance is not None:
+                await maintenance
+        finally:
+            results = await asyncio.gather(*(asyncio.to_thread(r.cleanup) for r in radios),
+                                           return_exceptions=True)
+            for result in results:
+                if isinstance(result, BaseException):
+                    raise result
 
 
-async def _main(config):
+async def _main(config, enable_rf_tx=False):
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop.set)
     try:
-        await run(config, stop, emit=lambda line: print(line, flush=True))
+        await run(config, stop, emit=lambda line: print(line, flush=True), enable_rf_tx=enable_rf_tx)
     finally:
         for sig in (signal.SIGINT, signal.SIGTERM):
             loop.remove_signal_handler(sig)
 
 
 def main():
-    parser = argparse.ArgumentParser(description="OpenHop TCP observer with enforced RX-only")
+    parser = argparse.ArgumentParser(description="Single-radio MeshCore forwarder; default observe-only")
     parser.add_argument("--config", required=True, help="TOML configuration path")
     parser.add_argument("--check-config", action="store_true", help="validate without connecting")
+    parser.add_argument("--enable-rf-tx", action="store_true", help="explicit live TX opt-in for repeater mode")
+    parser.add_argument("--init-identity", action="store_true", help="create identity offline and exit")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     try:
         config = load_config(args.config)
-        if args.check_config:
-            print(f"Configuration valid: {len(config.radios)} radio(s), RX-only")
+        if args.init_identity:
+            if args.enable_rf_tx or args.check_config:
+                raise ValueError("Identity initialization must be a separate offline invocation")
+            identity = create_identity(config.identity_path)
+            print(f"Identity created; public key: {identity.get_public_key().hex()}")
             return
-        asyncio.run(_main(config))
+        if args.check_config:
+            print(f"Configuration valid: one radio, mode={config.mode}; no connection opened")
+            return
+        asyncio.run(_main(config, args.enable_rf_tx))
     except (OSError, ValueError, RuntimeError) as error:
         parser.exit(1, f"Error: {error}\n")
 
