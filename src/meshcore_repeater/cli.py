@@ -10,7 +10,7 @@ from .observer import format_record, record
 from .radio import RxOnlyRadio, RepeaterRadio
 from .identity import create_identity, load_identity
 from .repeater import Backend, ManagedDispatcher
-from .diagnostics import RoutingTrace
+from .diagnostics import RoutingTrace, now
 
 
 async def run(config, stop, *, factory=None, emit=print, enable_rf_tx=False):
@@ -19,6 +19,8 @@ async def run(config, stop, *, factory=None, emit=print, enable_rf_tx=False):
     if enable_rf_tx and config.mode != "repeater":
         raise ValueError("--enable-rf-tx requires mode=repeater")
     identity = load_identity(config.identity_path) if config.mode != "observe" else None
+    if config.mode == "repeater":
+        config.require_live_rf()
     if factory is None:
         factory = RepeaterRadio if config.mode == "repeater" else RxOnlyRadio
     loop = asyncio.get_running_loop()
@@ -44,13 +46,26 @@ async def run(config, stop, *, factory=None, emit=print, enable_rf_tx=False):
                 item = record(rx)
                 item["mode"] = config.mode
                 emit(format_record(item, config.format))
-                if backend is not None and backend.callback is not None:
+                if rx.forwarding_block_reason:
+                    trace = RoutingTrace(item, config.mode, "policy_blocked", rx.forwarding_block_reason)
+                    trace.emit_decision(lambda event: emit(format_record(event, config.format)))
+                elif backend is not None and backend.callback is not None:
                     backend.receive(rx, item)
                 elif config.mode == "observe":
                     trace = RoutingTrace(item, config.mode, "policy_blocked", "observe_mode")
                     trace.emit_decision(lambda event: emit(format_record(event, config.format)))
 
-            options = {"allow_rf_tx": True} if config.mode == "repeater" else {}
+            options = config.radio.driver_options() if config.radio else {}
+            if config.mode == "repeater":
+                def rf_state(item):
+                    loop.call_soon_threadsafe(emit, format_record(item, config.format))
+                options.update(allow_rf_tx=True, rf_config=config.radio, on_rf_state=rf_state)
+            else:
+                emit(format_record(dict(event="rf_state", timestamp=now(), radio_id=entry.id,
+                    configured=config.radio.parameters() if config.radio else None,
+                    applied=None, verified=None, hardware_state="unknown", rf_ready=False,
+                    reason="rx_only_no_configuration_sent", mode=config.mode,
+                    airtime_profile_source="radio" if config.radio else "legacy_estimates"), config.format))
             radio = factory(radio_id=entry.id, host=entry.host, port=entry.port,
                             connect_timeout=entry.connect_timeout, token=tokens[entry.id],
                             on_receive=receive, **options)
@@ -69,6 +84,8 @@ async def run(config, stop, *, factory=None, emit=print, enable_rf_tx=False):
             except asyncio.CancelledError:
                 await startup
                 raise
+            if config.mode == "repeater" and not radio.rf_ready:
+                raise RuntimeError("RF startup check failed; TX remains blocked (see rf_state)")
         while not stop.is_set():
             try:
                 await asyncio.wait_for(stop.wait(), config.heartbeat_interval)
@@ -120,6 +137,8 @@ def main():
             print(f"Identity created; public key: {identity.get_public_key().hex()}")
             return
         if args.check_config:
+            if config.mode == "repeater":
+                config.require_live_rf()
             print(f"Configuration valid: one radio, mode={config.mode}; no connection opened")
             return
         asyncio.run(_main(config, args.enable_rf_tx))

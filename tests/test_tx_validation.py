@@ -184,12 +184,15 @@ def test_reference_and_explicit_safety_type_policy(kind, route, payload, allowed
 
 @pytest.mark.parametrize("data", [b"", b"\x01", b"\x01\x96" + b"x" * 66,
     b"\x01\x00" + b"x" * 185, b"\x39\x00test", b"\x2e\x00\x80"])
-async def test_final_backend_and_socket_reject_invalid_tx(data):
+@pytest.mark.parametrize("mode", ["simulate", "repeater"])
+async def test_final_backend_and_socket_reject_invalid_tx(data, mode):
     events = []
     d, radio, tx, _ = setup_dispatcher(diagnostics=events)
-    live = RepeaterRadio(allow_rf_tx=True, radio_id="test", host="unused", on_receive=lambda rx: None)
+    d.radio.mode = mode  # exercise both backend branches, no real transport
+    from test_repeater import live_rf
+    live = RepeaterRadio(allow_rf_tx=True, rf_config=live_rf(), radio_id="test", host="unused", on_receive=lambda rx: None)
     live._sock = Mock()
-    live._receive_ready = True
+    live._receive_ready = live.rf_ready = True
     live._cad_clear = True
     live._sending_generation = live.generation
     try:

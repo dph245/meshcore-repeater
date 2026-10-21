@@ -4,6 +4,8 @@ import math
 from pathlib import Path
 import tomllib
 
+from .rf import RFConfig
+
 
 @dataclass(frozen=True)
 class RadioConfig:
@@ -26,10 +28,18 @@ class Config:
     bandwidth: int = 62500
     coding_rate: int = 8
     preamble_length: int = 8
+    radio: RFConfig | None = None
     rx_delay_base: float = 0.0
     airtime_budget_factor: float = 99.0
 
     def __post_init__(self):
+        if self.radio is not None:
+            if not isinstance(self.radio, RFConfig):
+                raise ValueError("radio must be an RFConfig")
+            # One RF source for both the modem and upstream airtime accounting.
+            for name in ("spreading_factor", "coding_rate", "preamble_length"):
+                object.__setattr__(self, name, getattr(self.radio, name))
+            object.__setattr__(self, "bandwidth", self.radio.bandwidth_hz)
         if self.mode not in ("observe", "simulate", "repeater"):
             raise ValueError("Invalid operating mode")
         if len(self.radios) != 1:
@@ -48,6 +58,11 @@ class Config:
                 or not math.isfinite(self.airtime_budget_factor)
                 or not 1 <= self.airtime_budget_factor <= 9999):
             raise ValueError("Invalid airtime_budget_factor")
+
+    def require_live_rf(self):
+        if self.radio is None:
+            raise ValueError("repeater requires a complete explicit [radio] configuration")
+        self.radio.require_live()
 
 
 def _keys(data, allowed):
@@ -69,6 +84,14 @@ def load_config(path: str | Path) -> Config:
     with open(path, "rb") as stream:
         data = tomllib.load(stream)
     _keys(data, Config.__dataclass_fields__)
+    if "radio" in data:
+        if set(data) & {"spreading_factor", "bandwidth", "coding_rate", "preamble_length"}:
+            raise ValueError("Do not mix [radio] with legacy airtime options")
+        _keys(data["radio"], RFConfig.__dataclass_fields__)
+        try:
+            data["radio"] = RFConfig(**data["radio"])
+        except TypeError as error:
+            raise ValueError("Incomplete [radio] configuration: " + str(error)) from None
     fmt = data.get("format", "human")
     heartbeat = data.get("heartbeat_interval", 15.0)
     if fmt not in ("human", "jsonl") or not _seconds(heartbeat):

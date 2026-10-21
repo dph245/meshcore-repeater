@@ -32,6 +32,10 @@ class Modem:
     """Loopback-only binary protocol peer. Records every outbound command."""
     def __init__(self, allow_tx=False):
         self.allow_tx = allow_tx
+        self.version = b"v1.4.0-heltec"
+        self.set_ack = None
+        self.get_echo = None
+        self.reject_config = False
         self.frames = []
         self.commands = []
         self.writers = []
@@ -59,9 +63,21 @@ class Modem:
                 replies = {p.CMD_PING: p.CMD_PONG, p.CMD_AUTH: p.CMD_AUTH_OK,
                            p.CMD_RX_START: p.CMD_RX_STARTED}
                 if self.allow_tx:
+                    replies.update({p.CMD_GET_VERSION: p.CMD_VERSION_RESP,
+                                    p.CMD_SET_CONFIG: p.CMD_CONFIG_RESP,
+                                    p.CMD_GET_CONFIG: p.CMD_CONFIG_RESP})
                     replies.update({p.CMD_CAD_REQUEST: p.CMD_CAD_RESP, p.CMD_TX_REQUEST: p.CMD_TX_DONE})
                 assert cmd in replies, f"Forbidden command reached modem: {cmd}"
                 payload = b"\x00" if cmd == p.CMD_CAD_REQUEST else b""
+                if cmd == p.CMD_GET_VERSION:
+                    payload = self.version
+                elif cmd == p.CMD_SET_CONFIG:
+                    self.rf_config = tail[:-2]
+                    payload = self.rf_config if self.set_ack is None else self.set_ack
+                    if self.reject_config:
+                        replies[cmd], payload = p.CMD_ERROR, b"\x03"
+                elif cmd == p.CMD_GET_CONFIG:
+                    payload = self.rf_config if self.get_echo is None else self.get_echo
                 if cmd == p.CMD_TX_REQUEST:
                     payload = struct.pack("<I", 100000)
                 writer.write(p.build_frame(replies[cmd], payload))

@@ -24,8 +24,14 @@ lokaler Messaging-/Login-Endpunkt und gibt keine Companion-Identität als Repeat
 auch in `simulate` blockiert. `RepeaterRadio` kann nur ausdrücklich autorisiert
 konstruiert werden; CLI verlangt zusätzlich Modus und existierende Identität.
 Die TX-Allowlist ergänzt CAD_REQUEST ohne Payload und TX_REQUEST mit 1–255 Bytes.
-SET_CONFIG, CAD-Konfigurationsänderungen, Reset und sonstige Commands bleiben
-verboten. RX_START ersetzt den Upstream-Konfigurationshook bei Start und Reconnect.
+In observe/simulate ersetzt RX_START weiterhin den Upstream-Konfigurationshook.
+RepeaterRadio prüft in diesem Hook jetzt bei jeder Verbindung Firmwarekennung,
+SET_CONFIG-ACK und GET_CONFIG-Echo anhand einer unveränderlichen RFConfig.
+Nur die exakten Handshakeframes sind während dieser Prüfung zusätzlich erlaubt;
+TX benötigt danach `rf_ready`. CAD-Konfigurationsänderungen, Reset und beliebige
+Konfigurationskommandos außerhalb dieses Handshakes bleiben verboten.
+Die Firmware bietet keine echte Register-Rücklesung; `verified` bleibt null.
+Details: [RF-Konfiguration](radio-configuration.md).
 
 Core-CAD ist ursprünglich fail-open. Der Adapter wertet ausschließlich `00` als
 frei und bindet jedes TX an diese Freigabe und dieselbe Verbindungsgeneration.
@@ -71,3 +77,14 @@ Protokollentscheidungen werden nicht ersetzt. Nicht eindeutige Gründe heißen
 `unknown`; Exception-Texte mit möglichen Payloads werden nicht ausgegeben.
 Das vollständige Ereignisschema und die neu untersuchten Protokollgrenzen stehen
 in [forwarding-analysis.md](forwarding-analysis.md).
+
+## Sprint 2.1: Validierung vor TX
+
+`validation.py` ergänzt eine versionsgebundene Forwarding-Policy um den unveränderten
+Core. Vor dem Builder, im Dispatcher-Sendpfad, im gemeinsamen Backend und an der
+TCP-TX-Grenze werden Packet-Objekt/Wireformat und unterstützte Payloadregeln geprüft.
+Core-Parser/Serializer/PathUtils und AdvertHandler-Signaturprüfung werden wiederverwendet.
+TRACE-Wachstum in die Hashbreitenbits wird vor dem Builder gesperrt; fehlerhafte
+Objekte werden niemals durch Abschneiden repariert. `tx_blocked` benennt den Grund.
+Die RX-only-Befehlssperre bleibt unabhängig davon bestehen. Versionsvergleich und
+bewusst strengere Sicherheitsregeln: [live-tx-readiness.md](live-tx-readiness.md).

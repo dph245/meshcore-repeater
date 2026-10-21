@@ -3,8 +3,9 @@
 Diese Schritte wurden dokumentiert, **nicht ausgeführt**. Genau ein freigegebenes
 OpenHop-Labormodem und ein zweites, unabhängig betriebenes MeshCore-Gerät verwenden.
 Das andere vorhandene OpenHop-Modem bleibt in seinem bisherigen Repeaterbetrieb.
-Keine Firmware flashen, kein Gerät umkonfigurieren und keine Dienste automatisch
-stoppen. Ist das Labormodem belegt, Test verschieben oder einen freien Testaufbau
+Keine Firmware flashen, keine produktiven Geräte umkonfigurieren und keine Dienste
+automatisch stoppen. Der spätere explizite Live-Start schreibt die bestätigten
+RF-Sollwerte auf das freigegebene Labormodem (bei jedem Reconnect erneut). Ist das Labormodem belegt, Test verschieben oder einen freien Testaufbau
 bereitstellen; kein zweiter Client gegen einen produktiven Modembesitzer.
 
 ## 1. Offline vorbereiten
@@ -15,8 +16,9 @@ bereitstellen; kein zweiter Client gegen einen produktiven Modembesitzer.
 3. Bereits vorhandene Funkparameter beider Geräte aus ihrer dokumentierten
    Konfiguration vergleichen: Frequenz, BW, SF, CR, Syncword und Preamble müssen
    zum Testnetz passen. Der Host kann dies nicht aus den Default-Treiberlogs erkennen.
-   Bei Abweichungen abbrechen; dieses Verfahren konfiguriert nichts um.
-4. Airtime-Profil in TOML an die vorhandenen Werte anpassen. Sendeleistung,
+   Bei Abweichungen abbrechen; Observe und Simulate konfigurieren nichts um.
+4. Vollständige `[radio]`-Tabelle gemäß [RF-Konfiguration](radio-configuration.md)
+   aus bestätigten Werten anlegen; keine parallelen alten Airtimefelder. Sendeleistung,
    Frequenzzulässigkeit und Betriebsbedingungen des bestehenden Aufbaus vor einer
    späteren RF-Freigabe eigenständig prüfen. Budgetfaktor 99 ist nur Host-Pacing.
 5. `meshcore-repeater --config config.local.toml --init-identity` genau einmal
@@ -56,14 +58,17 @@ Services dafür stoppen. Nach Reconnect keine alten wartenden TX nachspielen.
 
 ## 4. Bewusste Livefreigabe – erst nach erfolgreicher Simulation
 
-Vorher die [Forwarding-Analyse](forwarding-analysis.md) beachten: Ein isolierter
-gewöhnlicher REQ-Flood-Test mit 1-/2-Byte-Pfad ist untersucht. Der fixierte Core
-setzt nicht alle Firmware-Payloadregeln durch und scheitert bei TRACE 63→64.
-Keine pauschale Freigabe für unselektierten Netzverkehr daraus ableiten; wenn der
-Testverkehr nicht isolierbar ist, bis zur Klärung dieser Grenzen `simulate` belassen.
+Vorher die aktuelle [Live-TX-Readiness](live-tx-readiness.md) prüfen. TRACE 63→64
+und bekannte Payload-Lücken sind lokal gesperrt; Multipart bleibt nicht unterstützt.
+Es fehlen weiterhin belastbare Nachweise für die tatsächlich vorhandenen Modemwerte,
+Antenne und Einsatzland. Ohne diese keine konkrete RF-Freigabe. Auch gültiger fremder
+Netzverkehr kann zusätzliche Forwards auslösen: einen isolierten Testaufbau verwenden.
 
-
-Nur für den jetzt freigegebenen, beaufsichtigten Test `mode = "repeater"` setzen.
+Vor dem Live-Start Boardprofil und Firmwarebuild bestätigen, alle sieben RF-Werte
+explizit setzen und fehlende Hardware-Rücklesung bewusst akzeptieren
+(`allow_unverified_hardware=true`). Das ist keine Hardwarebestätigung.
+Nur für den jetzt freigegebenen, beaufsichtigten Test `mode = "repeater"` setzen
+und `--check-config` offline ausführen.
 Ohne Flag muss der Start fehlschlagen, bevor eine Verbindung entsteht:
 
 ```sh
@@ -79,7 +84,11 @@ meshcore-repeater --config config.local.toml --enable-rf-tx
 Kein Autostart/Servicefile mit diesem Flag einrichten. Es werden keine eigenen
 Start-Adverts erzeugt, aber bereits vorhandener eingehender Netzverkehr kann
 unmittelbar weitergeleitet werden. Daher ein kontrolliertes Testnetz verwenden.
-Eine einzelne neue Testnachricht vom unabhängigen MeshCore-Gerät auslösen.
+Erst nach `rf_state.reason=firmware_confirmed_hardware_unverified` mit
+`rf_ready=true` eine einzelne neue Testnachricht vom unabhängigen Gerät auslösen.
+`applied` muss den Sollwerten entsprechen; `verified` bleibt null. Erststartfehler
+beenden den Prozess, Reconnectfehler sperren TX bis zur erneuten vollständigen
+Prüfung. SET_CONFIG darf nur im Start-/Reconnecthandshake erscheinen.
 Erwartung: RX → Jitter/Budget → CAD frei → TX_REQUEST → TX_DONE → RX_START;
 `tx_result.success = true`, eigener Hop im weitergeleiteten Paket.
 Bei Busy/CAD-Timeout darf kein TX_REQUEST erfolgen. TX_DONE bestätigt nur das
@@ -96,7 +105,8 @@ Empfänger oder geeignete RF-Messtechnik.
 
 Ctrl-C; keine neuen TX mehr zulassen, Task-/Threadende prüfen. Ein bereits laufendes
 Modem-TX kann noch fertig werden. `mode = "observe"` zurücksetzen; nächster Start
-ohne Freigabeflag. Keine automatische Rückkehr in Livebetrieb.
+ohne Freigabeflag. Keine automatische Rückkehr in Livebetrieb. Die Software setzt
+die Modem-RF-Werte beim Beenden nicht zurück.
 
 Festhalten: Softwarecommit, Firmwareversionen (nur lesen), bestehende Funkparameter,
 öffentlicher Schlüssel, Betriebsmodus, Testzeit, anonymisierte RX/TX-Metadaten,

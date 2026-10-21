@@ -1,5 +1,9 @@
 # Forwarding-Analyse und Diagnose – Ergänzung zu Sprint 2
 
+Historischer Diagnose-Stand. Die hier beschriebenen offenen Fehler sind inzwischen
+durch lokale Validierung abgesichert; aktueller Status und Restgrenzen:
+[Sprint 2.1 / Live-TX-Readiness](live-tx-readiness.md).
+
 Stand: 2026-10-21. Untersucht wurde der tatsächlich installierte und unveränderte
 `openhop_core`-Commit **e07722ea96093752ac8b3c6772d653f8b68224bf**. Zusätzlich wurden
 der lokale OpenHop-Modem-Quellstand **9409c3b5f714ea8d74cf93b88cef27bdec0eb83c** und

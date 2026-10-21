@@ -4,16 +4,29 @@ name = "meshcore-repeater"
 identity_path = "~/.local/share/meshcore-repeater/identity.key"
 format = "jsonl" # human | jsonl
 heartbeat_interval = 15.0
-
-# Airtime estimation ONLY: match the modem's existing settings.
-# These values are never written to the modem.
-spreading_factor = 8
-bandwidth = 62500 # Hz
-coding_rate = 8 # denominator: 5 means 4/5, 8 means 4/8
-preamble_length = 8
 rx_delay_base = 0.0 # upstream default: no reception-quality hold
 # Upstream airtime bucket fraction = 1 / (1 + factor); 99 -> 1%.
 airtime_budget_factor = 99.0
+
+# Explicit desired RF settings, also used for airtime estimation.
+# observe/simulate NEVER write these to the modem. repeater applies them on
+# every connection only after matching the expected firmware.
+# Examples only: verify board RF variant, antenna, peer and local rules first.
+# Do not combine this table with legacy top-level airtime fields.
+[radio]
+frequency_hz = 869618000
+bandwidth_hz = 62500
+spreading_factor = 8
+coding_rate = 8 # denominator: 5 = 4/5, 8 = 4/8
+# SX1262 command power, NOT ERP/EIRP or measured antenna power.
+tx_power_dbm = 22
+sync_word = 0x12 # logical 8-bit LoRa syncword, NOT SX1262 register value 0x1424
+preamble_length = 32 # symbols; modem wire field is uint8
+modem_profile = "heltec_v3_sx1262" # currently the only audited profile
+expected_firmware = "v1.4.0-heltec" # exact version response; no hardware attestation
+# Firmware acknowledges application but cannot read all settings back from chip.
+# Live mode additionally requires conscious acceptance of this limitation.
+allow_unverified_hardware = false
 
 [[radios]]
 id = "heltec-lab"

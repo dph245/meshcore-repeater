@@ -93,7 +93,7 @@ class Backend:
 
 
 class ManagedDispatcher(Dispatcher):
-    """Lifecycle and diagnostics only; routing/timing/dedup stay upstream."""
+    """Core routing/timing/dedup with lifecycle, diagnostics and validation gates."""
 
     def __init__(self, backend, identity, config):
         self.closed = False

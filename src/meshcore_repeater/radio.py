@@ -8,6 +8,9 @@ import logging
 import socket
 import struct
 import time
+import threading
+
+from .rf import RFConfig
 
 from openhop_core.hardware.tcp_radio import TCPLoRaRadio
 from openhop_core.hardware.protocol_constants import (
@@ -31,6 +34,7 @@ class Reception:
     snr: float
     generation: int | None = None
     rx_id: str = field(default_factory=lambda: uuid4().hex)
+    forwarding_block_reason: str | None = None
 
 
 class RxOnlyRadio(TCPLoRaRadio):
@@ -86,7 +90,9 @@ class RxOnlyRadio(TCPLoRaRadio):
         self.last_signal_rssi = signal_rssi
         self._rx_count += 1
         observation = Reception(datetime.now(timezone.utc).isoformat(), self.radio_id,
-                                bytes(payload[6:]), rssi, snr_x10 / 10.0, self.generation)
+                                bytes(payload[6:]), rssi, snr_x10 / 10.0, self.generation,
+                                forwarding_block_reason="rf_configuration_in_progress"
+                                if getattr(self, "_rf_configuring", False) else None)
         if self._event_loop and not self._stop_event.is_set():
             self._event_loop.call_soon_threadsafe(self.on_receive, observation)
 
@@ -124,21 +130,118 @@ class RxOnlyRadio(TCPLoRaRadio):
 
 
 class RepeaterRadio(RxOnlyRadio):
-    """Explicitly armed TCP TX; configuration/reset commands remain forbidden."""
+    """Explicitly armed TX after a connection-specific RF startup handshake."""
 
-    def __init__(self, *, allow_rf_tx=False, **kwargs):
+    def __init__(self, *, allow_rf_tx=False, rf_config=None, on_rf_state=None, **kwargs):
         if allow_rf_tx is not True:
             raise TxBlockedError("Repeater radio requires explicit RF TX authorization")
+        if not isinstance(rf_config, RFConfig):
+            raise ValueError("Repeater radio requires explicit RFConfig")
+        rf_config.require_live()
+        self.rf_config = rf_config
+        self.on_rf_state = on_rf_state
+        self.rf_ready = False
+        self._rf_command = None
+        self._rf_configuring = False
+        self._rf_lock = threading.RLock()
+        self._rf_applied = None
+        self._firmware = None
+        for key, value in rf_config.driver_options().items():
+            if key in kwargs and kwargs[key] != value:
+                raise ValueError("Conflicting RF driver option: " + key)
+            kwargs[key] = value
         self._tx_armed = True
         self._cad_clear = False
         self._sending_generation = None
         super().__init__(**kwargs)
 
+    def _rf_state(self, reason):
+        event = dict(event="rf_state", timestamp=datetime.now(timezone.utc).isoformat(),
+                     radio_id=self.radio_id, generation=self.generation,
+                     configured=self.rf_config.parameters(), applied=self._rf_applied,
+                     verified=None, hardware_state="unknown", firmware=self._firmware,
+                     rf_ready=self.rf_ready, reason=reason)
+        if self.on_rf_state is not None:
+            self.on_rf_state(event)
+        else:
+            LOG.info("RF state: %s", event)
+
+    def _rf_exchange(self, command, payload, expected):
+        from openhop_core.hardware.protocol_constants import CMD_ERROR
+        frame = build_frame(command, payload)
+        self._rf_command = frame
+        try:
+            self._sock_write(frame)
+        finally:
+            self._rf_command = None
+        deadline = time.monotonic() + 3.0
+        while not self._stop_event.is_set() and time.monotonic() < deadline:
+            response = self._read_frame_sync(timeout=max(0.05, deadline - time.monotonic()))
+            if response:
+                if response[0] == expected:
+                    return response[1]
+                if response[0] == CMD_ERROR:
+                    raise ValueError("modem_rejected_rf_command")
+                # Preserve RX diagnostics but snapshot a block reason before
+                # queuing the callback: it may run after the handshake finishes.
+                if response[0] == CMD_RX_PACKET:
+                    self._dispatch_frame(*response)
+        raise ValueError("rf_response_timeout")
+
+    def _apply_config_sync(self):
+        from openhop_core.hardware.protocol_constants import (
+            CMD_GET_VERSION, CMD_VERSION_RESP, CMD_SET_CONFIG, CMD_GET_CONFIG, CMD_CONFIG_RESP,
+        )
+        generation = self.generation
+        self.rf_ready = self._receive_ready = self._cad_clear = False
+        self._rf_applied = self._firmware = None
+        self._rf_state("checking")
+        self._rf_configuring = True
+        try:
+            version = self._rf_exchange(CMD_GET_VERSION, b"", CMD_VERSION_RESP)
+            if version != self.rf_config.expected_firmware.encode("ascii"):
+                raise ValueError("unexpected_modem_firmware")
+            self._firmware = self.rf_config.expected_firmware
+            desired = self.rf_config.wire_bytes()
+            if self._rf_exchange(CMD_SET_CONFIG, desired, CMD_CONFIG_RESP) != desired:
+                raise ValueError("set_config_ack_mismatch")
+            self._rf_applied = self.rf_config.parameters()
+            self._rf_state("firmware_apply_acknowledged")
+            if self._rf_exchange(CMD_GET_CONFIG, b"", CMD_CONFIG_RESP) != desired:
+                raise ValueError("get_config_echo_mismatch")
+            if self._rf_exchange(CMD_RX_START, b"", CMD_RX_STARTED) != b"":
+                raise ValueError("invalid_rx_start_ack")
+            with self._rf_lock:
+                if not self._tx_armed or self._stop_event.is_set():
+                    raise ValueError("radio_stopping")
+                if generation != self.generation or self._sock is None:
+                    raise ValueError("rf_connection_changed")
+                self.rf_ready = self._receive_ready = True
+            self._rf_state("firmware_confirmed_hardware_unverified")
+            return True
+        except (ValueError, OSError) as error:
+            self.rf_ready = self._receive_ready = False
+            # Never log arbitrary modem response bytes or credentials.
+            reason = str(error) if isinstance(error, ValueError) else "rf_transport_error"
+            self._rf_state(reason)
+            return False
+        finally:
+            self._rf_configuring = False
+
+    def _close_sock(self):
+        with self._rf_lock:
+            self.rf_ready = self._cad_clear = False
+            self._rf_applied = self._firmware = None
+            super()._close_sock()
+            self._rf_state("connection_closed")
+
     def disarm(self):
-        self._tx_armed = False
+        with self._rf_lock:
+            self._tx_armed = False
+            self.rf_ready = False
 
     async def send(self, data):
-        if not self._tx_armed or not self._receive_ready:
+        if not self._tx_armed or not self._receive_ready or not self.rf_ready:
             raise TxBlockedError("RF TX is disarmed or disconnected")
         try:
             validate_raw(data)
@@ -159,10 +262,23 @@ class RepeaterRadio(RxOnlyRadio):
         return not self._cad_clear
 
     def _sock_write(self, data):
+        with self._rf_lock:
+            return self._guarded_write(data)
+
+    def _guarded_write(self, data):
+        if self._rf_configuring and self._rf_command is not None and data == self._rf_command:
+            from openhop_core.hardware.protocol_constants import CMD_GET_VERSION, CMD_SET_CONFIG, CMD_GET_CONFIG
+            allowed = {CMD_GET_VERSION: b"", CMD_SET_CONFIG: self.rf_config.wire_bytes(),
+                       CMD_GET_CONFIG: b"", CMD_RX_START: b""}
+            if len(data) < 6 or data[1] not in allowed or data != build_frame(data[1], allowed[data[1]]):
+                raise TxBlockedError("Invalid RF handshake command")
+            if self._stop_event.is_set() or not self._tx_armed:
+                raise TxBlockedError("RF configuration while stopping")
+            return TCPLoRaRadio._sock_write(self, data)
         from openhop_core.hardware.protocol_constants import CMD_TX_REQUEST, CMD_CAD_REQUEST
         if len(data) >= 6 and data[1] in (CMD_TX_REQUEST, CMD_CAD_REQUEST):
             cmd, payload = data[1], data[4:-2]
-            if (not self._tx_armed or not self._receive_ready or self._stop_event.is_set()
+            if (not self._tx_armed or not self._receive_ready or not self.rf_ready or self._stop_event.is_set()
                     or data != build_frame(cmd, payload)
                     or (cmd == CMD_CAD_REQUEST and payload)
                     or (cmd == CMD_TX_REQUEST and not 1 <= len(payload) <= 255)):

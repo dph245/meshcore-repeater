@@ -12,6 +12,7 @@ from openhop_core.protocol import LocalIdentity, Packet
 from openhop_core.protocol.packet_utils import PathUtils, calculate_lora_airtime_ms
 from openhop_core.hardware import protocol_constants as p
 
+from meshcore_repeater.rf import RFConfig
 from meshcore_repeater.cli import run
 from meshcore_repeater.config import Config, RadioConfig, load_config
 from meshcore_repeater.identity import create_identity, load_identity
@@ -26,6 +27,11 @@ def key_path():
     # Ephemeral test keys must not survive in pytest's retained artifact dirs.
     with tempfile.TemporaryDirectory() as directory:
         yield Path(directory) / "identity.key"
+
+
+def live_rf():
+    return RFConfig(869618000, 62500, 8, 8, 22, 0x12, 32,
+                    "heltec_v3_sx1262", "v1.4.0-heltec", True)
 
 
 def config(**kwargs):
@@ -223,9 +229,9 @@ async def test_modes_require_explicit_arm_and_existing_identity(key_path):
 async def test_live_socket_gate_and_cad_fail_closed():
     with pytest.raises(TxBlockedError):
         RepeaterRadio(radio_id="a", host="unused", on_receive=lambda rx: None)
-    r = RepeaterRadio(allow_rf_tx=True, radio_id="a", host="unused", on_receive=lambda rx: None)
+    r = RepeaterRadio(allow_rf_tx=True, rf_config=live_rf(), radio_id="a", host="unused", on_receive=lambda rx: None)
     r._sock = Mock()
-    r._receive_ready = True
+    r._receive_ready = r.rf_ready = True
     try:
         for cmd in range(256):
             if cmd not in (p.CMD_AUTH, p.CMD_PING, p.CMD_RX_START, p.CMD_CAD_REQUEST):
@@ -273,7 +279,7 @@ async def test_simulate_then_observe_over_real_loopback(key_path):
             verdict = [e for e in records if e["event"] == "routing_decision"]
             assert len(verdict) == 1 and verdict[0]["rx_id"] == rx["rx_id"]
             if mode == "observe":
-                assert all(e["event"] in ("rx", "routing_decision") for e in records)
+                assert all(e["event"] in ("rx", "routing_decision", "rf_state") for e in records)
                 assert verdict[0]["decision"] == "policy_blocked"
                 assert verdict[0]["reason"] == "observe_mode"
             else:
@@ -285,7 +291,7 @@ async def test_simulate_then_observe_over_real_loopback(key_path):
 async def test_repeater_tcp_tx_reconnect_and_shutdown(key_path):
     identity = create_identity(key_path)
     peer = await Modem(allow_tx=True).start()
-    cfg = replace(config(mode="repeater", identity_path=str(key_path)),
+    cfg = replace(config(mode="repeater", identity_path=str(key_path), radio=live_rf()),
                   radios=(RadioConfig("lab", "127.0.0.1", peer.port),), format="jsonl")
     stop, lines = asyncio.Event(), []
     task = asyncio.create_task(run(cfg, stop, emit=lines.append, enable_rf_tx=True))
@@ -314,7 +320,8 @@ async def test_repeater_tcp_tx_reconnect_and_shutdown(key_path):
         await peer.close()
     assert peer.commands.count(p.CMD_TX_REQUEST) == 2
     assert peer.commands.count(p.CMD_CAD_REQUEST) == 2
-    assert set(peer.commands) <= {p.CMD_PING, p.CMD_RX_START, p.CMD_CAD_REQUEST, p.CMD_TX_REQUEST}
+    assert set(peer.commands) <= {p.CMD_PING, p.CMD_RX_START, p.CMD_CAD_REQUEST, p.CMD_TX_REQUEST,
+                                  p.CMD_GET_VERSION, p.CMD_SET_CONFIG, p.CMD_GET_CONFIG}
 
 
 async def test_simulated_tx_serialized_and_budget_debited():

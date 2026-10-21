@@ -1,4 +1,4 @@
-# meshcore-repeater – Sprint 2
+# meshcore-repeater – Sprint 2.2
 
 Single-Radio-Software-Repeater für Linux/Raspberry Pi mit unverändertem
 `openhop_core` (Commit `e07722ea96093752ac8b3c6772d653f8b68224bf`).
@@ -11,10 +11,12 @@ OpenHop-Repeaterbetrieb. Die vorhandene `config.local.toml` wurde nicht geänder
 |---|---|---|
 | `observe` | Alle Empfänge protokollieren, kein Dispatcher/Schlüssel nötig | Nur AUTH, PING, RX_START |
 | `simulate` | Vollständiger hier implementierter Forwardingpfad mit Identität, Routing, Dedup und Timing; TX als Logereignis mit simulierter Airtime | Derselbe technisch gesperrte RX-only-Adapter |
-| `repeater` | Derselbe Forwardingpfad mit echtem TCP-TX-Backend | Zusätzlich CAD und TX, nur mit Freigabe und eindeutig freiem Kanal |
+| `repeater` | Derselbe Forwardingpfad mit echtem TCP-TX-Backend | RF-Startprüfung mit GET_VERSION/SET_CONFIG/GET_CONFIG; CAD/TX nur nach Freigabe und bei eindeutig freiem Kanal |
 
 `mode = "repeater"` allein aktiviert **keinen** Sendebetrieb. Jeder Start benötigt
-zusätzlich `--enable-rf-tx` und eine vorher separat initialisierte Schlüsseldatei.
+zusätzlich `--enable-rf-tx`, eine vorher separat initialisierte Schlüsseldatei und
+eine vollständige `[radio]`-Konfiguration mit bewusst akzeptierter fehlender
+Hardware-Rücklesung (`allow_unverified_hardware=true`).
 Es gibt keinen Hot-Reload: Moduswechsel = Ctrl-C, vollständiges Prozessende,
 Konfiguration ändern, neu starten. Wartende TX werden verworfen. Niemand muss
 bestehende Dienste stoppen oder Firmware ändern, um die lokale Testsuite auszuführen.
@@ -52,10 +54,18 @@ Erst nach bewusster Auswahl des freien Labormodems verbindet dieser Aufruf:
 meshcore-repeater --config config.local.toml
 ```
 
-Das Programm schreibt **keine Funkkonfiguration**, weder beim Start noch beim
-Reconnect. Die TOML-Angaben `spreading_factor`, `bandwidth`, `coding_rate` und
-`preamble_length` beschreiben bestehende Einstellungen nur für Airtime/Jitter.
-Die Treiber-Konstruktorlogs zeigen Defaultwerte, keine ausgelesenen Einstellungen.
+In **observe und simulate** schreibt das Programm weiterhin keine Funkkonfiguration.
+Die neue `[radio]`-Tabelle enthält explizite Sollwerte und ist zugleich die Quelle
+für Airtime/Jitter. Alte Top-Level-Airtimefelder bleiben in diesen beiden Modi
+kompatibel; sie dürfen nicht mit `[radio]` kombiniert werden. Die vorhandene lokale
+Datei wurde nicht migriert. Treiber-Konstruktorlogs sind keine ausgelesenen Werte.
+
+Im **repeater**-Modus prüft der Start die erwartete Firmware und wendet die
+expliziten RF-Werte an; dasselbe geschieht bei jedem Reconnect. Bytegenaue
+SET-Bestätigung und GET-Echo sind Pflicht. `rf_state` trennt `configured`, `applied`
+und `verified`: Letzteres bleibt `null`, denn die geprüfte Firmware liest die
+Parameter nicht aus dem Funkchip zurück. Ungeprüfte/fehlerhafte Verbindungen
+bleiben TX-gesperrt. Details und Grenzen: [RF-Konfiguration](docs/radio-configuration.md).
 `airtime_budget_factor = 99` ergibt einen Core-Budgetanteil von 1%; dies ist keine
 automatische Prüfung der örtlichen Funkvorschriften oder der realen Duty-Cycle.
 
@@ -139,3 +149,36 @@ Flood-Pfad bei 21. Die Untersuchung enthält außerdem konkrete TRACE- und
 Payloadpolicy-Grenzen des fixierten Core, die vor einer allgemeinen Livefreigabe
 zu beachten sind. Ergebnisse, Logschema, Tests und Einordnung des kontrollierten
 Live-TX: [Forwarding-Analyse](docs/forwarding-analysis.md).
+
+## Sprint 2.1: TX-Validierung
+
+Die bekannten Forwarding-Lücken werden jetzt lokal abgefangen: TRACE 63→64,
+zu kurze Payloads, unzulässige Flood-Typen, zero-hop-only CONTROL und ungültige
+ADVERT-Signaturen. Der Original-Core bleibt unverändert. Objekt- und Wireprüfung
+laufen vor beiden TX-Backends und zusätzlich unmittelbar vor echten TX-Kommandos;
+Fehler erzeugen `tx_blocked` mit eindeutigem Grund. Es wird nichts abgeschnitten.
+Multipart bleibt ausdrücklich gesperrt, da der Core den Referenz-Sonderpfad nicht
+implementiert. Weitere Unterschiede und die gesperrten Sicherheitsfälle stehen in
+der versionsgebundenen Vergleichsmatrix.
+
+Aktueller Stand, Tests und Bedingungen für den ersten manuellen RF-Test:
+[Live-TX-Readiness](docs/live-tx-readiness.md). Ohne bestätigte reale Modemwerte,
+Antenne und Einsatzland besteht noch keine konkrete Funkfreigabe. Die bisherigen
+Diagnoseberichte beschreiben den damaligen Stand vor diesen Korrekturen.
+
+
+## Sprint 2.2: RF-Startprüfung
+
+Die unterstützte Kombination ist zunächst `heltec_v3_sx1262` mit erwarteter
+Firmwarekennung `v1.4.0-heltec`. Die Versionskennung allein beweist keinen Build
+oder Hardwarezustand. Andere Profile müssen vor einer Freigabe geprüft werden.
+Die Beispielkonfiguration enthält sämtliche RF-Werte, startet aber weiterhin in
+`observe` und akzeptiert fehlende Hardwareverifikation standardmäßig **nicht**.
+Ein bewusster Live-Start konfiguriert ausschließlich das dafür freigegebene
+Labormodem; Observe/Simulate und die zweite Installation bleiben unverändert.
+
+Quellen, Parameterbereiche, Bestätigungsgrenzen, Fehler- und Reconnectverhalten,
+Tests sowie manuelle Freigabeschritte: [radio-configuration.md](docs/radio-configuration.md).
+
+Lokaler Prüfstand Sprint 2.2: **364 Projekttests + 192 Upstream-Tests bestanden**,
+keine Hardwareverbindung und kein RF-TX.
