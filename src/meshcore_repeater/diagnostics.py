@@ -20,6 +20,9 @@ class RoutingTrace:
     stage: str = "rx"
     decision_emitted: bool = False
     tx_terminal: bool = False
+    scheduled_monotonic: float | None = None
+    admission_monotonic: float | None = None
+    budget_wait_ms: float = 0.0
 
     def event(self, event, **fields):
         rx = self.received

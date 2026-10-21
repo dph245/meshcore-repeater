@@ -132,7 +132,7 @@ class RxOnlyRadio(TCPLoRaRadio):
 class RepeaterRadio(RxOnlyRadio):
     """Explicitly armed TX after a connection-specific RF startup handshake."""
 
-    def __init__(self, *, allow_rf_tx=False, rf_config=None, on_rf_state=None, **kwargs):
+    def __init__(self, *, allow_rf_tx=False, rf_config=None, on_rf_state=None, on_tx_state=None, **kwargs):
         if allow_rf_tx is not True:
             raise TxBlockedError("Repeater radio requires explicit RF TX authorization")
         if not isinstance(rf_config, RFConfig):
@@ -140,6 +140,7 @@ class RepeaterRadio(RxOnlyRadio):
         rf_config.require_live()
         self.rf_config = rf_config
         self.on_rf_state = on_rf_state
+        self.on_tx_state = on_tx_state
         self.rf_ready = False
         self._rf_command = None
         self._rf_configuring = False
@@ -254,6 +255,33 @@ class RepeaterRadio(RxOnlyRadio):
             self._sending_generation = None
             self._cad_clear = False
 
+    def _tx_state(self, event, **fields):
+        from .diagnostics import routing_trace
+        trace = routing_trace.get()
+        if trace is not None and self.on_tx_state is not None:
+            self.on_tx_state(trace.event(event, **fields))
+
+    async def _send_command(self, cmd, payload=b"", expect_cmd=None, timeout=5.0):
+        from openhop_core.hardware.protocol_constants import CMD_TX_REQUEST, CMD_CAD_REQUEST
+        started = time.monotonic()
+        response = None
+        error_type = None
+        try:
+            response = await super()._send_command(cmd, payload, expect_cmd, timeout)
+            return response
+        except BaseException as error:
+            error_type = type(error).__name__
+            raise
+        finally:
+            if cmd in (CMD_TX_REQUEST, CMD_CAD_REQUEST, CMD_RX_START):
+                self._tx_state("tx_modem_response", command=cmd, expected_response=expect_cmd,
+                    response_received=response is not None,
+                    response_length=len(response) if response is not None else None,
+                    command_elapsed_ms=(time.monotonic() - started) * 1000,
+                    modem_error_code=self._last_modem_error if cmd == CMD_TX_REQUEST else None,
+                    command_exception=error_type,
+                    modem_response_at=datetime.now(timezone.utc).isoformat())
+
     async def _perform_cad(self, timeout=1.0):
         from openhop_core.hardware.protocol_constants import CMD_CAD_REQUEST, CMD_CAD_RESP
         self._cad_clear = False
@@ -291,7 +319,11 @@ class RepeaterRadio(RxOnlyRadio):
                 if not self._cad_clear or self._sending_generation != self.generation:
                     raise TxBlockedError("TX requires clear CAD on the current connection")
                 self._cad_clear = False
-            return TCPLoRaRadio._sock_write(self, data)
+            result = TCPLoRaRadio._sock_write(self, data)
+            if cmd == CMD_TX_REQUEST:
+                self._tx_state("tx_request_written", tx_request_written_at=datetime.now(timezone.utc).isoformat(),
+                               generation=self.generation)
+            return result
         return super()._sock_write(data)
 
     def cleanup(self):

@@ -182,3 +182,12 @@ Tests sowie manuelle Freigabeschritte: [radio-configuration.md](docs/radio-confi
 
 Lokaler Prüfstand Sprint 2.2: **364 Projekttests + 192 Upstream-Tests bestanden**,
 keine Hardwareverbindung und kein RF-TX.
+
+## TX-Schedulerdiagnose
+
+Jitter ist keine garantierte Sendezeit: Airtimebudget und TX-Lock können Forwards
+wesentlich länger verzögern. Neue Ereignisse trennen Planung, Budgetwartezeit,
+Zulassung, Backendaufruf, Socketwrite und Modemantwort. Der derzeitige Core hat
+keine begrenzte Forwardingqueue oder Altersgrenze. Befunde zum PATH mit sechs
+Minuten Verzögerung, TRACE, Pending-Duplikaten und Tests:
+[TX-Scheduler-Analyse](docs/tx-scheduler-analysis.md).

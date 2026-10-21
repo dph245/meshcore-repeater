@@ -1,6 +1,8 @@
 """Core forwarding with application-owned task lifetime and backend selection."""
 import asyncio
 import hashlib
+import time
+from datetime import datetime, timezone, timedelta
 from contextvars import ContextVar
 
 from openhop_core.node.dispatcher import Dispatcher
@@ -73,6 +75,11 @@ class Backend:
                         received_length=trace.received["length"],
                         planned_delay_ms=trace.planned.get("planned_delay_ms"),
                         appended_repeater_hash=trace.planned.get("appended_repeater_hash"))
+        if trace is not None:
+            item.update(trace.planned)
+            self.emit(trace.event("tx_backend_called", tx_started_at=started,
+                                  backend_called_at=started))
+        backend_started = time.monotonic()
         if self.mode == "simulate":
             airtime = calculate_lora_airtime_ms(len(data), self.spreading_factor,
                                               self.bandwidth, self.coding_rate,
@@ -86,6 +93,15 @@ class Backend:
                     decision="simulated" if self.mode == "simulate" else "tx_confirmed" if result is not None else "unknown",
                     reason="simulated_airtime_completed" if self.mode == "simulate" else "modem_confirmed" if result is not None else "backend_no_confirmation")
         item["tx_completed_at"] = item["timestamp"]
+        item["backend_elapsed_ms"] = (time.monotonic() - backend_started) * 1000
+        item["modem_response"] = ("not_applicable_simulation" if self.mode == "simulate"
+                                  else "driver_returned_metadata" if result is not None
+                                  else "driver_returned_no_metadata")
+        if isinstance(result, dict):
+            # Only known scalar/list metadata; never include arbitrary driver data.
+            for key in ("airtime_ms", "lbt_attempts", "lbt_backoff_delays_ms", "lbt_channel_busy"):
+                if key in result:
+                    item[key] = result[key]
         if trace is not None:
             trace.tx_terminal = True
         self.emit(item)
@@ -98,6 +114,7 @@ class ManagedDispatcher(Dispatcher):
     def __init__(self, backend, identity, config):
         self.closed = False
         self.tasks = set()
+        self.forward_tasks = set()
         super().__init__(backend, log_fn=lambda message: None, packet_filter=DiagnosticPacketFilter())
         self.local_identity = identity
         self.rx_delay_base = config.rx_delay_base
@@ -204,9 +221,51 @@ class ManagedDispatcher(Dispatcher):
         delay = super()._client_repeat_delay_ms(pkt)
         trace = routing_trace.get()
         if trace is not None:
-            trace.planned["planned_delay_ms"] = delay
+            trace.scheduled_monotonic = time.monotonic()
+            scheduled = datetime.now(timezone.utc)
+            trace.planned.update(planned_delay_ms=delay, scheduled_at=scheduled.isoformat(),
+                                 planned_tx_at=(scheduled + timedelta(milliseconds=delay)).isoformat(),
+                                 forward_queue_depth=len(self.forward_tasks))
             self.radio.emit(trace.event("tx_scheduled", reason="core_jitter_selected"))
         return delay
+
+    async def _await_tx_budget(self, packet):
+        trace = routing_trace.get()
+        started = time.monotonic()
+        try:
+            return await super()._await_tx_budget(packet)
+        finally:
+            if trace is not None:
+                trace.budget_wait_ms += (time.monotonic() - started) * 1000
+                trace.planned["budget_wait_ms"] = trace.budget_wait_ms
+
+    def _tx_budget_wait_s(self):
+        # Observe the original result exactly once; do not add budget mutations.
+        delay = super()._tx_budget_wait_s()
+        trace = routing_trace.get()
+        if trace is not None and delay > 0:
+            self.radio.emit(trace.event("tx_budget_wait", budget_delay_ms=delay * 1000,
+                                       budget_available_ms=self._tx_budget_ms,
+                                       forward_queue_depth=len(self.forward_tasks),
+                                       tx_lock_locked=self._tx_lock.locked()))
+        return delay
+
+    async def _transmit_locked(self, *args, **kwargs):
+        trace = routing_trace.get()
+        if trace is not None:
+            current = time.monotonic()
+            admission_ms = ((current - trace.admission_monotonic) * 1000
+                            if trace.admission_monotonic is not None else None)
+            queue_ms = ((current - trace.scheduled_monotonic) * 1000
+                        if trace.scheduled_monotonic is not None else None)
+            trace.planned.update(queue_wait_ms=queue_ms, admission_wait_ms=admission_ms,
+                budget_wait_ms=trace.budget_wait_ms,
+                lock_and_admission_overhead_ms=max(0, admission_ms - trace.budget_wait_ms)
+                    if admission_ms is not None else None,
+                forward_queue_depth=len(self.forward_tasks),
+                admitted_at=now())
+            self.radio.emit(trace.event("tx_admitted"))
+        return await super()._transmit_locked(*args, **kwargs)
 
     async def send_packet(self, packet, **kwargs):
         trace = routing_trace.get()
@@ -215,6 +274,10 @@ class ManagedDispatcher(Dispatcher):
         except ValidationError as error:
             self._validation_blocked(error)
             return False
+        if trace is not None:
+            trace.admission_monotonic = time.monotonic()
+            self.radio.emit(trace.event("tx_admission_wait", forward_queue_depth=len(self.forward_tasks),
+                                       tx_lock_locked=self._tx_lock.locked()))
         try:
             result = await super().send_packet(packet, **kwargs)
         except Exception as error:
@@ -233,6 +296,8 @@ class ManagedDispatcher(Dispatcher):
         trace = routing_trace.get()
         if trace is not None:
             trace.stage = "tx"
+        task = asyncio.current_task()
+        self.forward_tasks.add(task)
         cancelled = False
         try:
             return await self._managed(super()._client_repeat_transmit, *args, **kwargs)
@@ -240,6 +305,7 @@ class ManagedDispatcher(Dispatcher):
             cancelled = True
             raise
         finally:
+            self.forward_tasks.discard(task)
             if trace is not None and not trace.tx_terminal:
                 trace.tx_terminal = True
                 if self.closed or cancelled:

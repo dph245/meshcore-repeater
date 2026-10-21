@@ -59,7 +59,8 @@ async def run(config, stop, *, factory=None, emit=print, enable_rf_tx=False):
             if config.mode == "repeater":
                 def rf_state(item):
                     loop.call_soon_threadsafe(emit, format_record(item, config.format))
-                options.update(allow_rf_tx=True, rf_config=config.radio, on_rf_state=rf_state)
+                options.update(allow_rf_tx=True, rf_config=config.radio, on_rf_state=rf_state,
+                               on_tx_state=lambda item: emit(format_record(item, config.format)))
             else:
                 emit(format_record(dict(event="rf_state", timestamp=now(), radio_id=entry.id,
                     configured=config.radio.parameters() if config.radio else None,
