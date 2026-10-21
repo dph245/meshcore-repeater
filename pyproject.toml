@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "meshcore-repeater"
+version = "0.1.0"
+description = "RX-only OpenHop TCP observer for Linux"
+requires-python = ">=3.11"
+dependencies = [
+  "openhop_core @ git+https://github.com/openhop-dev/openhop_core.git@e07722ea96093752ac8b3c6772d653f8b68224bf",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8", "pytest-asyncio>=0.23"]
+
+[project.scripts]
+meshcore-repeater = "meshcore_repeater.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"

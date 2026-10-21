@@ -1,0 +1,11 @@
+# Copy to config.local.toml and select an already configured lab modem.
+format = "human" # or "jsonl"
+heartbeat_interval = 15.0
+
+[[radios]]
+id = "heltec-lab"
+host = "127.0.0.1"
+port = 5055
+connect_timeout = 3.0
+# Optional: name of an environment variable; never put the token here.
+# token_env = "OPENHOP_MODEM_TOKEN"
