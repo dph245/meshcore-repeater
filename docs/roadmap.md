@@ -5,14 +5,32 @@
 2. **Sprint 2 implementiert:** genau ein Modem, persistente private Host-Identität,
    Core-Flood/Direct/TRACE-Forwarding, Dedup, Timing, observe/simulate/repeater,
    separate Livefreigabe, sichere Task-/Reconnect-Lebensdauer. Lokale Tests bestanden;
-   kontrollierter Hardwaretest und Raspberry-Pi-Dauerbetrieb stehen aus.
-3. **Später: Dual Radio / RF Fabric.** Erst in einem späteren Sprint gemeinsame
-   Identität/Dispatcher hinter Fabric, TX-Auswahl, Sticky-/Failover-Policy und
-   radioübergreifende Deduplizierung. Das zweite Modem bleibt bis dahin unabhängig.
-4. **Repeater-Dienste:** signierte Repeater-Advertisements, Discovery/Management,
+   Livebeobachtungen und Schedulerbefunde sind dokumentiert. Belastbare
+   Last-/Dauerbetriebsfreigabe einschließlich Raspberry Pi bleibt offen.
+3. **Sprint 3a implementiert: RoutingPolicy und Flood-Hop-Limits.** Instanzgebundene
+   Policy mit disabled/observe/enforce, allgemeinem, Unscoped- und Advert-Limit;
+   Referenzsemantik `received_hops >= limit`, Prüfung vor Forwardplanung.
+   Bestehende Konfigurationen bleiben disabled. Kein Scheduler-/Multi-Radio-Umbau.
+   Details und Tests: [RoutingPolicy](routing-policy.md).
+   **Sprint 3b offen:** instanzgebundene RegionMap, sichere Regionsschlüssel,
+   Unknown-/Wildcard-/Scope-ACLs, Direct-/TRACE-Regeln, Policyrevisionen und korrekte
+   Reihenfolge zu Seen-/Pending-Dedup. Separat bleiben Queue-/Alters-/Überlastpolicy
+   und Cancel veralteter Generationen aus der Scheduleranalyse zu bearbeiten.
+   Spätere Egress-/Airtime-/Interferenzschnittstellen gemäß verbindlichem
+   [Multi-Repeater-Entwurf](multi-repeater-architecture.md); weiterhin Single Radio.
+4. **Später: Multi-Repeater / RF Fabric / optionale RF-Bridge.** Drei Varianten:
+   unabhängige Identitäten mit je einem Radio, gemeinsame Identität mit mehreren
+   Radios und explizit erlaubte gerichtete Bridges zwischen RF-Domains. Jedes Modem
+   erhält sein eigenes vollständiges RF-/Airtime-/CAD-/LBT-Profil und eigene
+   Firmwareprüfung/TX-Freigabe. Fabric allein löst weder Bridging noch getrennte
+   Budgets. Mehridentitäts-Bridging benötigt zusätzlich belegte Hop-/Rückwegsemantik.
+   Default: getrennte Repeater, kein Bridging, kein impliziter Egress-Fallback.
+   Das zweite Modem bleibt bis zur ausdrücklich freigegebenen späteren Umsetzung
+   unabhängig; Sprint 3 implementiert keinen Multi-Radio-Betrieb.
+5. **Repeater-Dienste:** signierte Repeater-Advertisements, Discovery/Management,
    authentifizierte lokale Zustellung und konfigurierte Region-/Scope-Policy.
    Der aktuelle Name ist nur ein lokaler Betriebsname.
-5. **Betriebsfestigkeit:** begrenzte RX-/Logqueues, Last-/Langzeittests,
+6. **Betriebsfestigkeit:** begrenzte RX-/Logqueues, Last-/Langzeittests,
    metrische TX-Verwerfungsgründe, Schutz gegen parallele Prozessinstanzen,
    verifizierte Live-Airtime-Parameter und Raspberry-Pi-Hardwaretests.
-6. **Später:** MQTT/OnAir und WebTerminal, ohne fremde Services zu verändern.
+7. **Später:** MQTT/OnAir und WebTerminal, ohne fremde Services zu verändern.

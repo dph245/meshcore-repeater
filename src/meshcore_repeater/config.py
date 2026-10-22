@@ -1,10 +1,11 @@
 """Strict TOML configuration; credentials come only from the environment."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 from pathlib import Path
 import tomllib
 
 from .rf import RFConfig
+from .routing_policy import RoutingPolicyConfig
 
 
 @dataclass(frozen=True)
@@ -29,10 +30,13 @@ class Config:
     coding_rate: int = 8
     preamble_length: int = 8
     radio: RFConfig | None = None
+    routing_policy: RoutingPolicyConfig = field(default_factory=RoutingPolicyConfig)
     rx_delay_base: float = 0.0
     airtime_budget_factor: float = 99.0
 
     def __post_init__(self):
+        if not isinstance(self.routing_policy, RoutingPolicyConfig):
+            raise ValueError("routing_policy must be a RoutingPolicyConfig")
         if self.radio is not None:
             if not isinstance(self.radio, RFConfig):
                 raise ValueError("radio must be an RFConfig")
@@ -92,6 +96,9 @@ def load_config(path: str | Path) -> Config:
             data["radio"] = RFConfig(**data["radio"])
         except TypeError as error:
             raise ValueError("Incomplete [radio] configuration: " + str(error)) from None
+    if "routing_policy" in data:
+        _keys(data["routing_policy"], RoutingPolicyConfig.__dataclass_fields__)
+        data["routing_policy"] = RoutingPolicyConfig(**data["routing_policy"])
     fmt = data.get("format", "human")
     heartbeat = data.get("heartbeat_interval", 15.0)
     if fmt not in ("human", "jsonl") or not _seconds(heartbeat):

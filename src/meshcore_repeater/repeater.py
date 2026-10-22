@@ -12,6 +12,7 @@ from .diagnostics import RoutingTrace, routing_trace, DiagnosticPacketFilter, no
 
 from .observer import record
 from .radio import Reception, TxBlockedError
+from .routing_policy import RoutingPolicy, PolicyInput
 from .validation import ValidationError, validate_raw, validate_packet, validate_forward_input
 
 _ingress_generation = ContextVar("ingress_generation", default=None)
@@ -115,6 +116,7 @@ class ManagedDispatcher(Dispatcher):
         self.closed = False
         self.tasks = set()
         self.forward_tasks = set()
+        self.routing_policy = RoutingPolicy(config.routing_policy)
         super().__init__(backend, log_fn=lambda message: None, packet_filter=DiagnosticPacketFilter())
         self.local_identity = identity
         self.rx_delay_base = config.rx_delay_base
@@ -179,6 +181,30 @@ class ManagedDispatcher(Dispatcher):
         except ValidationError as error:
             self._validation_blocked(error)
             return None
+        trace = routing_trace.get()
+        policy = self.routing_policy
+        if policy.config.mode != "disabled":
+            context = PolicyInput(pkt.get_route_type(), pkt.get_payload_type(),
+                pkt.get_path_hash_count(), tuple(pkt.transport_codes),
+                trace.received["rx_id"] if trace else None, self.radio.radio.radio_id,
+                packet_bytes=pkt.write_to())
+            verdict = policy.evaluate(context)
+            enforced = policy.config.mode == "enforce" and not verdict.allowed
+            fields = dict(policy_mode=policy.config.mode,
+                policy_decision="allow" if verdict.allowed else "deny",
+                policy_reason=verdict.reason, policy_enforced=enforced,
+                applicable_limits=list(verdict.applicable_limits),
+                exceeded_limits=list(verdict.exceeded_limits),
+                policy_limits={name: getattr(policy.config, name) for name in verdict.applicable_limits},
+                scope_transport_kind=verdict.scope.transport_kind,
+                scope_region_status=verdict.scope.region_status, scope_region_id=verdict.scope.region_id)
+            if trace is not None:
+                trace.planned.update(fields)
+                self.radio.emit(trace.event("routing_policy", **fields))
+            if enforced:
+                if trace is not None:
+                    trace.decision, trace.reason = "policy_blocked", verdict.reason
+                return None
         forward = super()._build_client_repeat_forward(pkt)
         if forward is not None:
             try:

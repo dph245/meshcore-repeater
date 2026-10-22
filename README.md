@@ -194,3 +194,15 @@ Minuten Verzögerung, TRACE, Pending-Duplikaten und Tests:
 
 Prüfstand Schedulerdiagnose (2026-10-22): **373 Projekttests einschließlich neun
 neuer Schedulerfälle sowie 192 Upstream-Tests bestanden**. Timingwerte unverändert.
+
+
+## Sprint 3a: RoutingPolicy
+
+Optionaler Abschnitt `[routing_policy]` mit `mode = "disabled" | "observe" | "enforce"`
+und `flood_max`, `flood_max_unscoped`, `flood_max_advert` (Integer 0..64).
+Defaults: disabled und 64/64/8. Ein Flood wird bei **empfangenen Hops >= Limit**
+gesperrt; alle zutreffenden Limits wirken gemeinsam. Direct/TRACE behalten ihre
+bestehenden Regeln. Policy-observe protokolliert nur, Policy-enforce verhindert
+TX-Planung; der separate Betriebsmodus und sämtliche RF-Gates bleiben maßgeblich.
+Keine Änderung vorhandener lokaler Konfigurationen. Regionsmatching folgt in 3b.
+Semantik, Logfelder und Grenzen: [RoutingPolicy](docs/routing-policy.md).

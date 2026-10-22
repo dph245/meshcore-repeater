@@ -88,3 +88,12 @@ TRACE-Wachstum in die Hashbreitenbits wird vor dem Builder gesperrt; fehlerhafte
 Objekte werden niemals durch Abschneiden repariert. `tx_blocked` benennt den Grund.
 Die RX-only-Befehlssperre bleibt unabhängig davon bestehen. Versionsvergleich und
 bewusst strengere Sicherheitsregeln: [live-tx-readiness.md](live-tx-readiness.md).
+
+
+## Geplante Erweiterung, noch nicht implementiert
+
+Unabhängige RF-Profile je Modem, mehrere getrennte Repeateridentitäten, eine
+Identität mit mehreren Radios und explizite RF-Bridges werden im
+[Multi-Repeater-Entwurf](multi-repeater-architecture.md) getrennt behandelt.
+Sprint 3 bereitet Routing-Policies und die nötigen Schnittstellen vor; die oben
+beschriebene Single-Radio-Laufzeit und Konfiguration bleiben unverändert.

@@ -8,6 +8,14 @@ rx_delay_base = 0.0 # upstream default: no reception-quality hold
 # Upstream airtime bucket fraction = 1 / (1 + factor); 99 -> 1%.
 airtime_budget_factor = 99.0
 
+# Instance-owned forwarding policy, separate from the operating mode above.
+# Received hops >= limit blocks; 0 blocks all matching floods. No Direct limit.
+[routing_policy]
+mode = "disabled" # disabled | observe (log only) | enforce
+flood_max = 64
+flood_max_unscoped = 64
+flood_max_advert = 8
+
 # Explicit desired RF settings, also used for airtime estimation.
 # observe/simulate NEVER write these to the modem. repeater applies them on
 # every connection only after matching the expected firmware.
