@@ -121,7 +121,9 @@ oder lokale Nachrichtenentschlüsselung. Lokale DISCOVER-Antworten und Zero-Hop-
 sind seit Sprint 3c ausdrücklich aktivierbar, standardmäßig aus.
 Transportcodes werden gemäß Core weitergetragen; öffentliche Flood-Regionen sind
 optional über die lokale TOML-Policy administrierbar (Sprint 3b).
-Duplikatfenster: 30 Sekunden, nur RAM; Prozessneustart leert es. Paketfluten und
+Core-Duplikatfenster: 30 Sekunden. Floods haben zusätzlich Self-in-Path-Sperre,
+Pending-Dedup und 180 Sekunden Cache ab erfolgreichem TX (begrenzt, nur RAM).
+Prozessneustart leert die Caches; Self-in-Path bleibt wirksam. Paketfluten und
 langsame Logsenken sind noch nicht durch begrenzte Queues abgesichert.
 Simulation bildet keine RF-Kollisionen, CAD, Empfang während eigenem TX oder
 Modemfirmware ab. Single-Radio-Betrieb hat zwangsläufig Empfangslücken während TX.
@@ -248,3 +250,17 @@ keine Antwort, damit die bestehende Airtime-Prüfung nicht umgangen wird.
 
 Formate, Referenzgrenzen, Testergebnisse und Anleitung für **Get Owner Info / Request
 Name / Discover Scopes**: [ANON_REQ-Informationsabfragen](docs/anonymous-requests.md).
+
+
+## Sprint 3e: Flood-Loop-Prävention
+
+Floods mit eigenem Hash in einem vollständigen Hop-Eintrag werden unabhängig von
+Cacheablauf mit `self_in_path` gesperrt. Unterstützung für 1-/2-/3-Byte-Pfadhashes;
+keine Substring-Suche. Pro Paketkennung und Verbindungsgeneration bleibt höchstens
+eine Flood-Weiterleitung aktiv. Erfolgreiche Flood-TX erhalten zusätzlich ein
+180-Sekunden-Fenster (maximal 4096 Einträge); aktive Reservierungen maximal 1024.
+Direct/TRACE und Core-Timing bleiben unverändert. Kurze Pfadhashes können kollidieren:
+die Sperre entspricht der strikten Firmware-Loopstrategie.
+
+Ursache, Logfelder, rekonstruierte Loopsequenzen und Regressionen:
+[Flood-Loop-Prävention und Dedup](docs/flood-loop-prevention.md).

@@ -14,6 +14,7 @@ from .observer import record
 from .radio import Reception, TxBlockedError
 from .routing_policy import RoutingPolicy, PolicyInput
 from .regions import RegionResolver
+from .flood_guard import FloodGuard
 from .local_services import LocalServices
 from openhop_core.protocol.packet import Packet
 from .validation import ValidationError, validate_raw, validate_packet, validate_forward_input
@@ -119,6 +120,7 @@ class ManagedDispatcher(Dispatcher):
         self.closed = False
         self.tasks = set()
         self.forward_tasks = set()
+        self.flood_guard = FloodGuard()
         self.repeater_id = config.name
         self.region_resolver = RegionResolver(config.regions) if config.regions is not None else None
         self.routing_policy = RoutingPolicy(config.routing_policy, **(
@@ -144,6 +146,7 @@ class ManagedDispatcher(Dispatcher):
         trace = routing_trace.get() or RoutingTrace(record(Reception(
             now(), self.radio.radio.radio_id, data, rssi or 0, snr or 0)), self.radio.mode)
         trace_token = routing_trace.set(trace)
+        core_completed = False
         generation = _ingress_generation.get()
         token = _ingress_generation.set(
             self.radio.radio.generation if generation is None else generation)
@@ -167,6 +170,11 @@ class ManagedDispatcher(Dispatcher):
                     else:
                         trace.decision, trace.reason = "not_forwardable", "local_discover_request"
                     return
+            if trace.received["valid"] and trace.received["routing_mode"] in (0, 1):
+                pkt = Packet()
+                pkt.read_from(data)
+                if self._flood_loop_blocked(pkt, trace):
+                    return
             if not trace.received["valid"]:
                 trace.decision, trace.reason = "invalid_packet", "core_parser_rejected"
             elif not self._client_repeat_enabled:
@@ -186,6 +194,7 @@ class ManagedDispatcher(Dispatcher):
                     if self._policy_blocked(pkt, trace):
                         return
             await self._managed(super()._process_received_packet, data, rssi, snr, **kwargs)
+            core_completed = True
         except asyncio.CancelledError:
             trace.decision, trace.reason = "policy_blocked", "processing_cancelled"
             raise
@@ -193,6 +202,8 @@ class ManagedDispatcher(Dispatcher):
             # Exception class only: third-party messages may contain payload data.
             trace.decision, trace.reason = "internal_error", type(error).__name__
         finally:
+            if not core_completed:
+                self._release_flood(trace)
             try:
                 trace.emit_decision(self.radio.emit)
             finally:
@@ -244,6 +255,28 @@ class ManagedDispatcher(Dispatcher):
                 return True
         return False
 
+    def _release_flood(self, trace):
+        if trace is not None and trace.flood_reservation is not None:
+            self.flood_guard.release(trace.flood_reservation, trace)
+            trace.flood_reservation = None
+
+    def _flood_loop_blocked(self, pkt, trace):
+        if not pkt.is_route_flood() or self.local_identity is None:
+            return False
+        try:
+            fields = self.flood_guard.inspect_path(pkt, self.local_identity.get_public_key())
+        except ValueError:
+            if trace is not None:
+                trace.decision, trace.reason = "path_limit", "invalid_flood_path"
+            return True
+        if trace is not None:
+            trace.planned.update(fields, repeater_id=self.repeater_id)
+        if fields["loop_match_count"]:
+            if trace is not None:
+                trace.decision, trace.reason = "policy_blocked", "self_in_path"
+            return True
+        return False
+
     def _build_client_repeat_forward(self, pkt):
         try:
             validate_forward_input(pkt, self_public_key=self.local_identity.get_public_key()
@@ -252,8 +285,19 @@ class ManagedDispatcher(Dispatcher):
             self._validation_blocked(error)
             return None
         trace = routing_trace.get()
-        if self._policy_blocked(pkt, trace):
+        if self._flood_loop_blocked(pkt, trace) or self._policy_blocked(pkt, trace):
             return None
+        flood_key = None
+        if pkt.is_route_flood() and trace is not None:
+            flood_key = (_ingress_generation.get(), pkt.calculate_packet_hash().hex())
+            reason = self.flood_guard.reason(flood_key)
+            trace.planned.update(flood_pending_count=len(self.flood_guard.pending),
+                                 flood_confirmed_count=len(self.flood_guard.confirmed),
+                                 flood_confirmed_ttl_seconds=self.flood_guard.confirmed_ttl)
+            if reason:
+                trace.decision = "policy_blocked" if reason == "flood_pending_capacity" else "duplicate"
+                trace.reason = reason
+                return None
         forward = super()._build_client_repeat_forward(pkt)
         if forward is not None:
             try:
@@ -265,6 +309,9 @@ class ManagedDispatcher(Dispatcher):
         if trace is None:
             return forward
         if forward is not None:
+            if flood_key is not None:
+                self.flood_guard.reserve(flood_key, trace)
+                trace.flood_reservation = flood_key
             # Inspect the actual Core-built frame, never reconstruct a route.
             raw = forward.write_to()
             trace.decision, trace.reason = "forwarded", "core_forward_built"
@@ -291,6 +338,7 @@ class ManagedDispatcher(Dispatcher):
         trace = routing_trace.get()
         if trace is not None and pkt.is_route_flood() and pkt.is_marked_do_not_retransmit():
             trace.decision, trace.reason = "policy_blocked", "core_marked_do_not_retransmit"
+            self._release_flood(trace)
 
     def _client_repeat_delay_ms(self, pkt):
         delay = super()._client_repeat_delay_ms(pkt)
@@ -355,6 +403,8 @@ class ManagedDispatcher(Dispatcher):
                                        tx_lock_locked=self._tx_lock.locked()))
         try:
             result = await super().send_packet(packet, **kwargs)
+            if result and packet.is_route_flood() and trace is not None and trace.flood_reservation is not None:
+                self.flood_guard.transmitted(packet.calculate_packet_hash().hex())
         except Exception as error:
             if trace is not None:
                 trace.tx_terminal = True
@@ -381,6 +431,7 @@ class ManagedDispatcher(Dispatcher):
             raise
         finally:
             self.forward_tasks.discard(task)
+            self._release_flood(trace)
             if trace is not None and not trace.tx_terminal:
                 trace.tx_terminal = True
                 if self.closed or cancelled:
@@ -410,3 +461,4 @@ class ManagedDispatcher(Dispatcher):
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        self.flood_guard.pending.clear()

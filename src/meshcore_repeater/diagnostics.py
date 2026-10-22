@@ -21,6 +21,7 @@ class RoutingTrace:
     decision_emitted: bool = False
     tx_terminal: bool = False
     policy_evaluated: bool = False
+    flood_reservation: tuple | None = None
     scheduled_monotonic: float | None = None
     admission_monotonic: float | None = None
     budget_wait_ms: float = 0.0

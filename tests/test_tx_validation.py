@@ -25,7 +25,10 @@ async def test_hop_matrix(width, hops, route):
     try:
         # Explicit unmasked value for 64: never silently wrap through encode().
         pkt = packet(route, payload=b"valid payload")
-        pkt.path = bytearray(identity.get_public_key()[:width] * hops)
+        hop = identity.get_public_key()[:width]
+        if route == 1:
+            hop = bytes([hop[0] ^ 0xff]) + hop[1:]  # foreign flood path; Direct needs self
+        pkt.path = bytearray(hop * hops)
         pkt.path_len = ((width - 1) << 6) | hops
         maximum = min(63, 64 // width)
         if hops > maximum:

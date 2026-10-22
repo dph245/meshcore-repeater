@@ -51,6 +51,10 @@ def packet(route=1, path=b"", width=1, payload=b"opaque-message"):
 def setup_dispatcher(diagnostics=None, **kwargs):
     cfg = config(mode="simulate", **kwargs)
     identity = LocalIdentity()
+    # These fixtures use fixed foreign hop bytes. Avoid accidental one-byte
+    # self-hash collisions; dedicated loop tests exercise those explicitly.
+    while identity.get_public_key()[0] in (0x11, 0x12, 0x13, 0x22, 0x33):
+        identity = LocalIdentity()
     radio = SimpleNamespace(_receive_ready=True, generation=0, radio_id="lab", send=AsyncMock())
     events = []
     def emit(item):
@@ -354,12 +358,15 @@ def test_mode_and_profile_config_validation(tmp_path):
     assert load_config(path).mode == "observe"
 
 
-async def test_duplicate_expiry_uses_upstream_window(monkeypatch):
+async def test_flood_confirmed_window_extends_upstream_seen_window(monkeypatch):
     d, _, events, _ = setup_dispatcher()
     d._client_repeat_delay_ms = lambda pkt: 0
     try:
         import openhop_core.protocol.packet_filter as filters
         clock = [100.0]
+        from types import SimpleNamespace
+        import meshcore_repeater.flood_guard as guards
+        monkeypatch.setattr(guards, "time", SimpleNamespace(monotonic=lambda: clock[0]))
         monkeypatch.setattr(filters.time, "time", lambda: clock[0])
         data = packet().write_to()
         await d._process_received_packet(data, -70, 5)
@@ -369,6 +376,11 @@ async def test_duplicate_expiry_uses_upstream_window(monkeypatch):
         await settle(d)
         assert len(events) == 1
         clock[0] += 2
+        await d._process_received_packet(data, -70, 5)
+        await settle(d)
+        # The second RX re-tracks Seen even though the confirmed-flood guard drops it.
+        assert len(events) == 1
+        clock[0] = 281.0
         await d._process_received_packet(data, -70, 5)
         await settle(d)
         assert len(events) == 2

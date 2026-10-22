@@ -41,6 +41,10 @@
    kein Flood-Fallback. [Formate, Grenzen und App-Test](anonymous-requests.md).
    Offen: Informationsantworten bei deaktiviertem Repeating mit weiterhin wirksamem
    Airtime-Budget; gespeicherte Clientrückwege nur mit eigener späterer Architektur.
+   **Sprint 3e implementiert:** striktes Self-in-Path für Floods unabhängig von Seen,
+   begrenzte aktive Flood-Reservierungen und 180-s-Cache nach erfolgreichem TX.
+   Direct/TRACE unverändert; [Ursache und Regressionen](flood-loop-prevention.md).
+   Allgemeine Queue-/Alters-/Überlastregeln bleiben separat offen.
 6. **Betriebsfestigkeit:** begrenzte RX-/Logqueues, Last-/Langzeittests,
    metrische TX-Verwerfungsgründe, Schutz gegen parallele Prozessinstanzen,
    verifizierte Live-Airtime-Parameter und Raspberry-Pi-Hardwaretests.

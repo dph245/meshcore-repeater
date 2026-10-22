@@ -1,5 +1,12 @@
 # TX-Scheduler: lange Wartezeit und fehlender TRACE-Abschluss
 
+> Aktualisierung Sprint 3e: Die nachfolgend dokumentierte Pending-Dedup-Lücke ist
+> für Flood-Forwarding inzwischen durch instanzgebundene Reservierungen behoben.
+> Dazu kommen Self-in-Path und ein begrenzter Cache erfolgreicher Flood-TX.
+> [Details und aktuelle Tests](flood-loop-prevention.md). Andere Queue-/Altersbefunde
+> bleiben bestehen; die folgenden Reproduktionen beschreiben den damaligen Stand.
+
+
 Untersuchung begonnen am 2026-10-21, abschließend geprüft am 2026-10-22,
 ausschließlich anhand von Code und lokalen Tests.
 Keine laufenden Dienste geändert, keine Hardware kontaktiert, keine Funkübertragung.

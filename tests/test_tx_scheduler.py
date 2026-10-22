@@ -181,7 +181,7 @@ async def test_backend_start_is_not_rf_start_and_response_is_correlated(monkeypa
         r.cleanup()
 
 
-async def test_dedup_expiry_can_enqueue_same_id_while_first_is_pending(monkeypatch):
+async def test_dedup_expiry_cannot_enqueue_same_id_while_first_is_pending(monkeypatch):
     import openhop_core.protocol.packet_filter as filters
     zero_jitter(monkeypatch)
     clock = [1000.0]
@@ -198,12 +198,12 @@ async def test_dedup_expiry_can_enqueue_same_id_while_first_is_pending(monkeypat
         await d._process_received_packet(packet(path=b'\x33').write_to(), -70, 5)
         for _ in range(4):
             await asyncio.sleep(0)
-        assert len(d.forward_tasks) == 2
-        assert [e['decision'] for e in events if e['event'] == 'routing_decision'] == ['forwarded', 'duplicate', 'forwarded']
+        assert len(d.forward_tasks) == 1
+        assert [e['decision'] for e in events if e['event'] == 'routing_decision'] == ['forwarded', 'duplicate', 'duplicate']
         d._tx_lock.release()
         await settle(d)
-        # Core tracks at transmit, but doesn't deduplicate already queued work.
-        assert radio.send.await_count == 2
+        assert [e for e in events if e['event'] == 'routing_decision'][-1]['reason'] == 'flood_forward_pending'
+        assert radio.send.await_count == 1
     finally:
         if d._tx_lock.locked():
             d._tx_lock.release()

@@ -33,7 +33,8 @@ async def test_exact_path_boundaries(width, maximum, reason, route):
     try:
         own = identity.get_public_key()[:width]
         for count in (maximum - 1, maximum):
-            pkt = packet(route, own * count, width, payload=b"x" * MAX_PACKET_PAYLOAD)
+            hop = bytes([own[0] ^ 0xff]) + own[1:] if route in (0, 1) else own
+            pkt = packet(route, hop * count, width, payload=b"x" * MAX_PACKET_PAYLOAD)
             pkt.payload[-1] = count  # distinct IDs for independent capacity checks
             await d._process_received_packet(pkt.write_to(), -70, 5)
             await settle(d)
@@ -176,7 +177,7 @@ async def test_reconnect_retains_dedup_restart_resets_it(monkeypatch):
         d.packet_filter._packet_hashes[key] -= 31
         await d._process_received_packet(pkt.write_to(), -70, 5)
         await settle(d)
-        assert decisions(events)[-1]["decision"] == "forwarded" and len(tx) == 2
+        assert decisions(events)[-1]["reason"] == "flood_recent_tx" and len(tx) == 1
     finally:
         await d.close()
     # New dispatcher = process restart: a new RAM seen-cache, same packet.
