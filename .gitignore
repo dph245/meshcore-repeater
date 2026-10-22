@@ -9,3 +9,4 @@ build/
 dist/
 config.local.toml
 *.key
+*.log
