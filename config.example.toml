@@ -43,3 +43,25 @@ port = 5055
 connect_timeout = 3.0
 # Optional environment variable name, never a literal credential:
 # token_env = "OPENHOP_MODEM_TOKEN"
+
+# Optional Sprint 3b region ACL. Absent = legacy hop-only policy.
+# Uncomment deliberately; empty [regions] denies all floods in policy enforce.
+# New entries default to allow_flood=false. Public keys are derived by Core.
+# Private keys are unsupported. Details: docs/routing-policy.md.
+# [regions]
+# home = "de-ni"    # metadata only; no change to outbound/reply scope
+# default = "de-ni" # metadata only
+# [[regions.entries]]
+# name = "*"
+# allow_flood = true
+# [[regions.entries]]
+# name = "de-ni"
+# key_type = "public_auto"
+# allow_flood = true
+# [[regions.entries]]
+# name = "de-ni-wf"
+# parent = "de-ni"
+# allow_flood = true
+# [[regions.entries]]
+# name = "bsmesh"
+# allow_flood = true

@@ -347,3 +347,14 @@ In diesem Auftrag wurden ausschließlich Dokumente geändert. Keine neue TOML,
 keine Implementierung, keine Änderungen an `openhop_core` oder Firmware. Die
 Single-Radio-Implementierung wird damit nicht umverdrahtet. Dokumentprüfung und
 Diffkontrolle ersetzen hier keinen späteren Multi-Radio-/Bridge-Funktionstest.
+
+
+## Umsetzungsstand Sprint 3b
+
+Die Single-Radio-Anwendung besitzt jetzt optional einen `RegionResolver` mit eigener
+Core-RegionMap pro logischem Repeater. Öffentliche Regionsfreigaben werden bei aktiver
+Policy vor Seen-Dedup geprüft. Kollisionsfälle und Wildcard-Code 0 sind ausdrücklich
+behandelt; Details und Referenzabweichungen: [RoutingPolicy](routing-policy.md).
+Home/Default bleiben Metadaten, Reply-Scope wird nicht verändert. Es entsteht dadurch
+weder eine gemeinsame RegionMap mehrerer Instanzen noch eine Egress-/Bridgefreigabe.
+Private Keystores, Policyrevisionen und laufende Konfigurationswechsel bleiben offen.

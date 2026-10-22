@@ -4,6 +4,7 @@ import math
 from pathlib import Path
 import tomllib
 
+from .regions import RegionsConfig, RegionConfig
 from .rf import RFConfig
 from .routing_policy import RoutingPolicyConfig
 
@@ -31,10 +32,13 @@ class Config:
     preamble_length: int = 8
     radio: RFConfig | None = None
     routing_policy: RoutingPolicyConfig = field(default_factory=RoutingPolicyConfig)
+    regions: RegionsConfig | None = None
     rx_delay_base: float = 0.0
     airtime_budget_factor: float = 99.0
 
     def __post_init__(self):
+        if self.regions is not None and not isinstance(self.regions, RegionsConfig):
+            raise ValueError("regions must be a RegionsConfig")
         if not isinstance(self.routing_policy, RoutingPolicyConfig):
             raise ValueError("routing_policy must be a RoutingPolicyConfig")
         if self.radio is not None:
@@ -99,6 +103,19 @@ def load_config(path: str | Path) -> Config:
     if "routing_policy" in data:
         _keys(data["routing_policy"], RoutingPolicyConfig.__dataclass_fields__)
         data["routing_policy"] = RoutingPolicyConfig(**data["routing_policy"])
+    if "regions" in data:
+        table = data["regions"]
+        _keys(table, RegionsConfig.__dataclass_fields__)
+        entries = table.get("entries", [])
+        if not isinstance(entries, list):
+            raise ValueError("regions.entries must be an array of tables")
+        parsed = []
+        for entry in entries:
+            _keys(entry, RegionConfig.__dataclass_fields__)
+            if "name" not in entry:
+                raise ValueError("Region entry requires a name")
+            parsed.append(RegionConfig(**entry))
+        data["regions"] = RegionsConfig(tuple(parsed), table.get("home"), table.get("default"))
     fmt = data.get("format", "human")
     heartbeat = data.get("heartbeat_interval", 15.0)
     if fmt not in ("human", "jsonl") or not _seconds(heartbeat):

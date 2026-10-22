@@ -117,8 +117,9 @@ sichtbar, auch wenn der Dispatcher seine Weiterleitung als Duplikat unterdrückt
 
 Dies ist ein transparenter Forwarding-Repeater, kein vollständiger Ersatz für
 sämtliche MeshCore-Repeater-Firmwaredienste: keine Advert-/Discovery-Automatik,
-Login-/Admin-/Telemetry-Server, lokale Nachrichtenentschlüsselung oder Region-ACLs.
-Transportcodes werden gemäß Core weitergetragen; keine administrierte Scope-Policy.
+Login-/Admin-/Telemetry-Server, lokale Nachrichtenentschlüsselung.
+Transportcodes werden gemäß Core weitergetragen; öffentliche Flood-Regionen sind
+optional über die lokale TOML-Policy administrierbar (Sprint 3b).
 Duplikatfenster: 30 Sekunden, nur RAM; Prozessneustart leert es. Paketfluten und
 langsame Logsenken sind noch nicht durch begrenzte Queues abgesichert.
 Simulation bildet keine RF-Kollisionen, CAD, Empfang während eigenem TX oder
@@ -196,7 +197,7 @@ Prüfstand Schedulerdiagnose (2026-10-22): **373 Projekttests einschließlich ne
 neuer Schedulerfälle sowie 192 Upstream-Tests bestanden**. Timingwerte unverändert.
 
 
-## Sprint 3a: RoutingPolicy
+## Sprint 3a/3b: RoutingPolicy und Regionen
 
 Optionaler Abschnitt `[routing_policy]` mit `mode = "disabled" | "observe" | "enforce"`
 und `flood_max`, `flood_max_unscoped`, `flood_max_advert` (Integer 0..64).
@@ -204,5 +205,10 @@ Defaults: disabled und 64/64/8. Ein Flood wird bei **empfangenen Hops >= Limit**
 gesperrt; alle zutreffenden Limits wirken gemeinsam. Direct/TRACE behalten ihre
 bestehenden Regeln. Policy-observe protokolliert nur, Policy-enforce verhindert
 TX-Planung; der separate Betriebsmodus und sämtliche RF-Gates bleiben maßgeblich.
-Keine Änderung vorhandener lokaler Konfigurationen. Regionsmatching folgt in 3b.
-Semantik, Logfelder und Grenzen: [RoutingPolicy](docs/routing-policy.md).
+Keine Änderung vorhandener lokaler Konfigurationen. Sprint 3b ergänzt optional
+`[regions]` mit `[[regions.entries]]`: öffentliche Regionsnamen, Parent und
+`allow_flood` (Default false). Die Prüfung verwendet paketabhängige Core-Transportcodes,
+kennt Wildcard, unbekannte/gesperrte Regionen und mehrdeutige Matches. Ohne diesen
+Abschnitt bleibt die Hop-only-Policy erhalten. Private Regionen sind noch nicht
+unterstützt; Home/Default sind ausschließlich vorbereitete Metadaten.
+Konfiguration, Referenzabweichungen und Tests: [RoutingPolicy](docs/routing-policy.md).

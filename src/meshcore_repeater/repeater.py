@@ -13,6 +13,8 @@ from .diagnostics import RoutingTrace, routing_trace, DiagnosticPacketFilter, no
 from .observer import record
 from .radio import Reception, TxBlockedError
 from .routing_policy import RoutingPolicy, PolicyInput
+from .regions import RegionResolver
+from openhop_core.protocol.packet import Packet
 from .validation import ValidationError, validate_raw, validate_packet, validate_forward_input
 
 _ingress_generation = ContextVar("ingress_generation", default=None)
@@ -116,7 +118,10 @@ class ManagedDispatcher(Dispatcher):
         self.closed = False
         self.tasks = set()
         self.forward_tasks = set()
-        self.routing_policy = RoutingPolicy(config.routing_policy)
+        self.repeater_id = config.name
+        self.region_resolver = RegionResolver(config.regions) if config.regions is not None else None
+        self.routing_policy = RoutingPolicy(config.routing_policy, **(
+            {"scope_resolver": self.region_resolver} if self.region_resolver is not None else {}))
         super().__init__(backend, log_fn=lambda message: None, packet_filter=DiagnosticPacketFilter())
         self.local_identity = identity
         self.rx_delay_base = config.rx_delay_base
@@ -148,6 +153,20 @@ class ManagedDispatcher(Dispatcher):
                 trace.decision, trace.reason = "invalid_packet", "core_parser_rejected"
             elif not self._client_repeat_enabled:
                 trace.decision, trace.reason = "policy_blocked", "core_repeat_disabled"
+            # Region rejection precedes Core Seen insertion: a denied transport
+            # variant must not poison dedup for a permitted copy of the same payload.
+            if (self.region_resolver is not None and self.routing_policy.config.mode != "disabled"
+                    and trace.received["valid"] and self._client_repeat_enabled):
+                pkt = Packet()
+                if pkt.read_from(data):
+                    try:
+                        validate_forward_input(pkt, self_public_key=self.local_identity.get_public_key()
+                                               if self.local_identity else None)
+                    except ValidationError as error:
+                        self._validation_blocked(error)
+                        return
+                    if self._policy_blocked(pkt, trace):
+                        return
             await self._managed(super()._process_received_packet, data, rssi, snr, **kwargs)
         except asyncio.CancelledError:
             trace.decision, trace.reason = "policy_blocked", "processing_cancelled"
@@ -174,14 +193,9 @@ class ManagedDispatcher(Dispatcher):
                                  radio_id=self.radio.radio.radio_id, mode=self.radio.mode,
                                  decision=decision, reason=error.reason))
 
-    def _build_client_repeat_forward(self, pkt):
-        try:
-            validate_forward_input(pkt, self_public_key=self.local_identity.get_public_key()
-                                   if self.local_identity else None)
-        except ValidationError as error:
-            self._validation_blocked(error)
-            return None
-        trace = routing_trace.get()
+    def _policy_blocked(self, pkt, trace):
+        if trace is not None and trace.policy_evaluated:
+            return trace.planned.get("policy_enforced", False)
         policy = self.routing_policy
         if policy.config.mode != "disabled":
             context = PolicyInput(pkt.get_route_type(), pkt.get_payload_type(),
@@ -197,14 +211,31 @@ class ManagedDispatcher(Dispatcher):
                 exceeded_limits=list(verdict.exceeded_limits),
                 policy_limits={name: getattr(policy.config, name) for name in verdict.applicable_limits},
                 scope_transport_kind=verdict.scope.transport_kind,
-                scope_region_status=verdict.scope.region_status, scope_region_id=verdict.scope.region_id)
+                scope_region_status=verdict.scope.region_status, scope_region_id=verdict.scope.region_id,
+                scope_region_name=verdict.scope.region_name, scope_reason=verdict.scope.reason,
+                scope_allowed=verdict.scope.allowed, scope_matches=list(verdict.scope.matched_regions),
+                transport_codes=list(pkt.transport_codes) if pkt.has_transport_codes() else [],
+                repeater_id=self.repeater_id)
             if trace is not None:
+                trace.policy_evaluated = True
                 trace.planned.update(fields)
                 self.radio.emit(trace.event("routing_policy", **fields))
             if enforced:
                 if trace is not None:
                     trace.decision, trace.reason = "policy_blocked", verdict.reason
-                return None
+                return True
+        return False
+
+    def _build_client_repeat_forward(self, pkt):
+        try:
+            validate_forward_input(pkt, self_public_key=self.local_identity.get_public_key()
+                                   if self.local_identity else None)
+        except ValidationError as error:
+            self._validation_blocked(error)
+            return None
+        trace = routing_trace.get()
+        if self._policy_blocked(pkt, trace):
+            return None
         forward = super()._build_client_repeat_forward(pkt)
         if forward is not None:
             try:

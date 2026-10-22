@@ -12,10 +12,12 @@
    Referenzsemantik `received_hops >= limit`, Prüfung vor Forwardplanung.
    Bestehende Konfigurationen bleiben disabled. Kein Scheduler-/Multi-Radio-Umbau.
    Details und Tests: [RoutingPolicy](routing-policy.md).
-   **Sprint 3b offen:** instanzgebundene RegionMap, sichere Regionsschlüssel,
-   Unknown-/Wildcard-/Scope-ACLs, Direct-/TRACE-Regeln, Policyrevisionen und korrekte
-   Reihenfolge zu Seen-/Pending-Dedup. Separat bleiben Queue-/Alters-/Überlastpolicy
-   und Cancel veralteter Generationen aus der Scheduleranalyse zu bearbeiten.
+   **Sprint 3b implementiert:** instanzgebundene öffentliche RegionMap, paketabhängiges
+   Core-Scope-Matching, explizite Wildcard-/Regionsfreigabe, Kollisionsdiagnose und
+   Prüfung vor Seen-Dedup. Direct/TRACE unverändert. Offen bleiben private Keystores,
+   aktive Home-/Default-/Reply-Scope-Nutzung, Policyrevisionen und Direct-Regeln.
+   Separat bleiben Queue-/Alters-/Überlastpolicy und Cancel veralteter Generationen
+   aus der Scheduleranalyse zu bearbeiten.
    Spätere Egress-/Airtime-/Interferenzschnittstellen gemäß verbindlichem
    [Multi-Repeater-Entwurf](multi-repeater-architecture.md); weiterhin Single Radio.
 4. **Später: Multi-Repeater / RF Fabric / optionale RF-Bridge.** Drei Varianten:

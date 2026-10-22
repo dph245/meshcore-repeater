@@ -38,10 +38,14 @@ class PolicyInput:
 
 @dataclass(frozen=True)
 class ScopeInfo:
-    # Wire classification and authenticated/resolved region state are distinct.
+    # Wire classification and resolved region state are distinct; never authentication.
     transport_kind: str = "unknown"
     region_status: str = "unknown"
     region_id: int | None = None
+    region_name: str | None = None
+    allowed: bool | None = None  # None: legacy hop-only configuration
+    reason: str | None = None
+    matched_regions: tuple[str, ...] = ()
 
 
 def describe_scope(packet: PolicyInput) -> ScopeInfo:
@@ -65,8 +69,8 @@ class PolicyDecision:
 class RoutingPolicy:
     """One policy per logical repeater. Region resolution is an extension seam.
 
-    The optional resolver supplies diagnostic scope information only in Sprint 3a;
-    its result is not a region authorization. Hop semantics follow RoutingPolicy.h.
+    A resolver may additionally gate flood forwarding. Its 16-bit matches are
+    never administrative authentication. Hop semantics follow RoutingPolicy.h.
     """
 
     def __init__(self, config: RoutingPolicyConfig, *,
@@ -88,5 +92,6 @@ class RoutingPolicy:
             limits.append("flood_max_advert")
         exceeded = tuple(name for name in limits
                          if packet.received_hops >= getattr(self.config, name))
-        return PolicyDecision(not exceeded, exceeded[0] + "_reached" if exceeded else "flood_limits_allow",
+        return PolicyDecision(not exceeded and scope.allowed is not False,
+                              exceeded[0] + "_reached" if exceeded else (scope.reason or "flood_limits_allow"),
                               tuple(limits), exceeded, scope)
