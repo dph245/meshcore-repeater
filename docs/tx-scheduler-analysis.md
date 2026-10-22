@@ -1,6 +1,7 @@
 # TX-Scheduler: lange Wartezeit und fehlender TRACE-Abschluss
 
-Untersuchung vom 2026-10-21, ausschließlich anhand von Code und lokalen Tests.
+Untersuchung begonnen am 2026-10-21, abschließend geprüft am 2026-10-22,
+ausschließlich anhand von Code und lokalen Tests.
 Keine laufenden Dienste geändert, keine Hardware kontaktiert, keine Funkübertragung.
 Der vollständige Live-Log liegt nicht vor; ausgewertet wurden die drei PATH-Zeiten
 und der TRACE-Empfang aus dem Auftrag. Die lokale Konfiguration wurde nur gelesen:
@@ -227,7 +228,20 @@ Modemantwort und Zuordnung von Socketwrite/Antwort zur ursprünglichen RX-ID.
 Tests benutzen ausschließlich Speicher-Mocks; der übrige Gesamtlauf zusätzlich
 Loopback-Protokollsimulatoren. Kein Upstream-Code geändert.
 
-Testergebnis wird nach dem vollständigen Lauf ergänzt.
+Abschließendes Ergebnis am 2026-10-22: **373 Projekttests bestanden** (20,13 s),
+darunter **neun neue Schedulerregressionen**. Zusätzlich **192 unveränderte
+Upstream-Tests bestanden** (3,98 s): client_repeat, packet_path_and_hash, identity,
+tx_budget, flood_rx_delay, tx_lock_ack_scope, transit_direct_delivery und modem_lbt.
+`git diff --check` ohne Befund.
+
+```sh
+.venv/bin/python -m pytest -q
+.venv/bin/python -m pytest -q tests/test_tx_scheduler.py
+```
+
+Weder Queuepolitik noch Upstream-Timingwerte wurden geändert. Begrenzung,
+Verfallsentscheidung und Pending-Dedup bleiben ausdrücklich offene Folgeschritte;
+diese Untersuchung liefert Diagnose und Regressionen, keine Überlastreparatur.
 
 Für den konkreten PATH/TRACE-Fall sind im nächsten **bewusst gestarteten** Betrieb
 alle Ereignisse einer `rx_id` zusammenzuführen. Wiederholte `tx_budget_wait`-Events

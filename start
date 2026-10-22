@@ -1,0 +1,1 @@
+PYTHONUNBUFFERED=1 meshcore-repeater --config config.local.toml --enable-rf-tx 2>&1 | tee -a repeater.log

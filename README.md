@@ -191,3 +191,6 @@ Zulassung, Backendaufruf, Socketwrite und Modemantwort. Der derzeitige Core hat
 keine begrenzte Forwardingqueue oder Altersgrenze. Befunde zum PATH mit sechs
 Minuten Verzögerung, TRACE, Pending-Duplikaten und Tests:
 [TX-Scheduler-Analyse](docs/tx-scheduler-analysis.md).
+
+Prüfstand Schedulerdiagnose (2026-10-22): **373 Projekttests einschließlich neun
+neuer Schedulerfälle sowie 192 Upstream-Tests bestanden**. Timingwerte unverändert.
