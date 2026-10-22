@@ -178,7 +178,17 @@ Diese Tests vergleichen mit dem gepinnten Upstream-Handler und dem dokumentierte
 Firmwareformat; sie sind keine neu aufgenommenen Funkmitschnitte oder behaupteten
 vollständig kompilierten C++-Firmwaretests. Testidentitäten entstehen nur im Speicher.
 
-Abschlusszahlen werden nach den vollständigen Testläufen ergänzt.
+Abschlusslauf: **629 Projekttests bestanden** (30,88 s), darunter **58 neue ANON_REQ-
+Tests**. Vollständige unveränderte Core-Suite: **1.827 Tests bestanden** (73,13 s).
+Keine Hardwarekontakte oder Funkübertragungen; Integration ausschließlich mit
+In-Memory-Backends und lokalen Loopback-Testmodems. Die Beispielkonfiguration besteht
+den Offlinecheck; `git diff --check` ist ohne Befund.
+
+```sh
+.venv/bin/python -m pytest -q
+.venv/bin/python -m pytest -o addopts= -q .research/openhop_core/tests
+.venv/bin/python -m meshcore_repeater.cli --config config.example.toml --check-config
+```
 
 ## Manueller Test in der MeshCore-App
 

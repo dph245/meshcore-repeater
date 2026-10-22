@@ -72,6 +72,8 @@ connect_timeout = 3.0
 # name = "TestPeater" # display name; defaults to top-level logical instance name
 # Max 31 UTF-8 bytes, or 23 with location; forbidden: []\:,?*
 discoverable = false
+public_info = false # opt-in ANON_REQ regions/name/basic replies; independent of DISCOVER
+owner_info = "" # optional PUBLIC UTF-8 text, max 119 bytes; no automatic personal data
 advert_interval = 0 # seconds; 0=off, otherwise 120..86400; zero-hop only
 # discovery_modified_at = 0 # persistent uint32 epoch for DISCOVER since comparison
 # latitude = 52.0           # location only with both fields explicitly configured

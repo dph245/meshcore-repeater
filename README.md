@@ -231,3 +231,20 @@ Public Key und Identitätsdatei bleiben unverändert. Beide Funktionen verwenden
 bestehende TX-/Airtime-/RF-Gates; in simulate ausschließlich Simulation, in observe
 kein TX. Keine Flood-Adverts. Optionale Position und since-Semantik, Referenzabweichungen,
 Tests und [manueller MeshCore-App-Test](docs/discovery.md) sind dokumentiert.
+
+
+## Sprint 3d: öffentliche Informationsabfragen
+
+Im bestehenden `[repeater]`-Abschnitt stehen zusätzlich `public_info = false` und
+`owner_info = ""` zur Verfügung. Mit bewusst gesetztem `public_info = true` beantwortet
+der Repeater ANON_REQ für Regionsliste (0x01), Name/Owner (0x02) und Basic Clock (0x03).
+Die Option ist unabhängig von `discoverable`; Identität und Public Key bleiben gleich.
+
+Core übernimmt ECDH, MAC-Prüfung und verschlüsselte RESPONSE-Pakete. Antworten nutzen
+nur gültige angegebene Direct-Rückwege, einschließlich Zero-Hop, und die bestehende
+TX-Strecke. Keine Flood-Antworten, keine Login-/Admin-Rechte. Eigenes Limit: vier
+Informationsanfragen je 180-Sekunden-Fenster. Bei deaktiviertem Repeating gibt es
+keine Antwort, damit die bestehende Airtime-Prüfung nicht umgangen wird.
+
+Formate, Referenzgrenzen, Testergebnisse und Anleitung für **Get Owner Info / Request
+Name / Discover Scopes**: [ANON_REQ-Informationsabfragen](docs/anonymous-requests.md).

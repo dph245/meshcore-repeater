@@ -35,6 +35,12 @@
    [Referenz, Tests und App-Praxistest](discovery.md). Offen: Management,
    authentifizierte lokale Zustellung und gesonderte scoped Flood-Adverts.
    Der Top-Level-Name bleibt lokale Instanz-ID; `[repeater].name` ist der Anzeigename.
+   **Sprint 3d implementiert:** opt-in öffentliche ANON_REQ-Auskunft für Regionen,
+   Name/Owner und Basic Clock; Core-Kryptografie, explizite Direct-Rückwege,
+   eigener Rate-Limiter und bestehende TX-Gates. Keine Login-/Admin-Funktion und
+   kein Flood-Fallback. [Formate, Grenzen und App-Test](anonymous-requests.md).
+   Offen: Informationsantworten bei deaktiviertem Repeating mit weiterhin wirksamem
+   Airtime-Budget; gespeicherte Clientrückwege nur mit eigener späterer Architektur.
 6. **Betriebsfestigkeit:** begrenzte RX-/Logqueues, Last-/Langzeittests,
    metrische TX-Verwerfungsgründe, Schutz gegen parallele Prozessinstanzen,
    verifizierte Live-Airtime-Parameter und Raspberry-Pi-Hardwaretests.
