@@ -87,6 +87,8 @@ async def run(config, stop, *, factory=None, emit=print, enable_rf_tx=False):
                 raise
             if config.mode == "repeater" and not radio.rf_ready:
                 raise RuntimeError("RF startup check failed; TX remains blocked (see rf_state)")
+            if dispatcher is not None:
+                dispatcher.local_services.start()
         while not stop.is_set():
             try:
                 await asyncio.wait_for(stop.wait(), config.heartbeat_interval)

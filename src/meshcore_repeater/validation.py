@@ -45,7 +45,11 @@ def validate_policy(packet, *, self_public_key=None):
     if len(payload) < _MINIMUM.get(kind, 0):
         raise ValidationError("payload_too_short")
     if packet.is_route_direct() and kind == PAYLOAD_TYPE_CONTROL and payload[0] & 0x80:
-        raise ValidationError("control_zero_hop_only")
+        # Only locally generated, canonical repeater discovery responses may
+        # reach TX. Forwarding of *all* high-bit controls remains barred below.
+        if not (packet.get_route_type() == 2 and packet.get_path_hash_count() == 0
+                and payload[0] == 0x92 and len(payload) in (14, 38)):
+            raise ValidationError("control_zero_hop_only")
     if packet.is_route_direct() and kind == PAYLOAD_TYPE_ACK and len(payload) != 4:
         raise ValidationError("direct_ack_noncanonical_size")
     if kind == PAYLOAD_TYPE_TRACE:
@@ -105,6 +109,8 @@ def validate_packet(packet, *, self_public_key=None):
 
 def validate_forward_input(packet, *, self_public_key=None):
     validate_packet(packet, self_public_key=self_public_key)
+    if packet.get_payload_type() == PAYLOAD_TYPE_CONTROL and packet.get_payload()[0] & 0x80:
+        raise ValidationError("control_zero_hop_only")
     if (packet.is_route_direct() and packet.get_payload_type() == PAYLOAD_TYPE_TRACE
             and packet.path_len >= PATH_HASH_COUNT_MASK):
         # At 63 there is no encodable additional SNR entry. Do not call the

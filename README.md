@@ -116,8 +116,9 @@ sichtbar, auch wenn der Dispatcher seine Weiterleitung als Duplikat unterdrückt
 ## Grenzen und Hardwarefreigabe
 
 Dies ist ein transparenter Forwarding-Repeater, kein vollständiger Ersatz für
-sämtliche MeshCore-Repeater-Firmwaredienste: keine Advert-/Discovery-Automatik,
-Login-/Admin-/Telemetry-Server, lokale Nachrichtenentschlüsselung.
+sämtliche MeshCore-Repeater-Firmwaredienste: keine Login-/Admin-/Telemetry-Server
+oder lokale Nachrichtenentschlüsselung. Lokale DISCOVER-Antworten und Zero-Hop-Adverts
+sind seit Sprint 3c ausdrücklich aktivierbar, standardmäßig aus.
 Transportcodes werden gemäß Core weitergetragen; öffentliche Flood-Regionen sind
 optional über die lokale TOML-Policy administrierbar (Sprint 3b).
 Duplikatfenster: 30 Sekunden, nur RAM; Prozessneustart leert es. Paketfluten und
@@ -212,3 +213,21 @@ kennt Wildcard, unbekannte/gesperrte Regionen und mehrdeutige Matches. Ohne dies
 Abschnitt bleibt die Hop-only-Policy erhalten. Private Regionen sind noch nicht
 unterstützt; Home/Default sind ausschließlich vorbereitete Metadaten.
 Konfiguration, Referenzabweichungen und Tests: [RoutingPolicy](docs/routing-policy.md).
+
+
+## Sprint 3c: DISCOVER und Anzeigename
+
+```toml
+[repeater]
+name = "TestPeater"
+discoverable = false
+advert_interval = 0
+```
+
+`discoverable=true` aktiviert lokale DISCOVER-Antworten. `advert_interval=120`
+aktiviert signierte Zero-Hop-Adverts alle 120 Sekunden (erster Lauf nach dem
+Intervall). Der Anzeigename wird durch ADVERT bekannt, nicht durch DISCOVER_RESP.
+Public Key und Identitätsdatei bleiben unverändert. Beide Funktionen verwenden
+bestehende TX-/Airtime-/RF-Gates; in simulate ausschließlich Simulation, in observe
+kein TX. Keine Flood-Adverts. Optionale Position und since-Semantik, Referenzabweichungen,
+Tests und [manueller MeshCore-App-Test](docs/discovery.md) sind dokumentiert.

@@ -14,6 +14,7 @@ from .observer import record
 from .radio import Reception, TxBlockedError
 from .routing_policy import RoutingPolicy, PolicyInput
 from .regions import RegionResolver
+from .local_services import LocalServices
 from openhop_core.protocol.packet import Packet
 from .validation import ValidationError, validate_raw, validate_packet, validate_forward_input
 
@@ -127,6 +128,7 @@ class ManagedDispatcher(Dispatcher):
         self.rx_delay_base = config.rx_delay_base
         self.airtime_budget_factor = config.airtime_budget_factor
         self.set_client_repeat_enabled(True)
+        self.local_services = LocalServices(self, config)
 
     async def _managed(self, method, *args, **kwargs):
         if self.closed:
@@ -149,6 +151,16 @@ class ManagedDispatcher(Dispatcher):
             if self.closed or (generation is not None and generation != self.radio.radio.generation):
                 trace.decision, trace.reason = "policy_blocked", "closed_or_stale_reception"
                 return
+            if trace.received["valid"] and trace.received["packet_type"] == 11:
+                pkt = Packet()
+                pkt.read_from(data)
+                if pkt.payload and pkt.payload[0] & 0xf0 == 0x80:
+                    reason = await self.local_services.discover(pkt, snr, rssi, trace.received["rx_id"])
+                    if reason == "invalid_request":
+                        self._validation_blocked(ValidationError("control_zero_hop_only"))
+                    else:
+                        trace.decision, trace.reason = "not_forwardable", "local_discover_request"
+                    return
             if not trace.received["valid"]:
                 trace.decision, trace.reason = "invalid_packet", "core_parser_rejected"
             elif not self._client_repeat_enabled:
@@ -373,8 +385,19 @@ class ManagedDispatcher(Dispatcher):
                     self.radio.emit(trace.event("tx_failed", decision="unknown",
                                                reason="core_transmit_ended_without_result"))
 
+    async def send_local_packet(self, packet, generation):
+        # A local response has its own packet identity, not a forwarding trace.
+        trace_token = routing_trace.set(None)
+        generation_token = _ingress_generation.set(generation)
+        try:
+            return await self.send_packet(packet, wait_for_ack=False)
+        finally:
+            _ingress_generation.reset(generation_token)
+            routing_trace.reset(trace_token)
+
     async def close(self):
         self.closed = True
+        await self.local_services.close()
         self.radio.closed = True
         await self.stop()
         tasks = tuple(self.tasks)

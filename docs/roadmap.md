@@ -29,9 +29,12 @@
    Default: getrennte Repeater, kein Bridging, kein impliziter Egress-Fallback.
    Das zweite Modem bleibt bis zur ausdrücklich freigegebenen späteren Umsetzung
    unabhängig; Sprint 3 implementiert keinen Multi-Radio-Betrieb.
-5. **Repeater-Dienste:** signierte Repeater-Advertisements, Discovery/Management,
-   authentifizierte lokale Zustellung und konfigurierte Region-/Scope-Policy.
-   Der aktuelle Name ist nur ein lokaler Betriebsname.
+5. **Sprint 3c implementiert:** ausdrücklich aktivierbare DISCOVER-Antworten und
+   signierte Zero-Hop-Repeater-Adverts mit unabhängigem Anzeigenamen und optionaler
+   Position. Defaults aus; bestehende Identität/TX-Strecke unverändert.
+   [Referenz, Tests und App-Praxistest](discovery.md). Offen: Management,
+   authentifizierte lokale Zustellung und gesonderte scoped Flood-Adverts.
+   Der Top-Level-Name bleibt lokale Instanz-ID; `[repeater].name` ist der Anzeigename.
 6. **Betriebsfestigkeit:** begrenzte RX-/Logqueues, Last-/Langzeittests,
    metrische TX-Verwerfungsgründe, Schutz gegen parallele Prozessinstanzen,
    verifizierte Live-Airtime-Parameter und Raspberry-Pi-Hardwaretests.

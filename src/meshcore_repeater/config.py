@@ -4,6 +4,7 @@ import math
 from pathlib import Path
 import tomllib
 
+from .local_services import RepeaterConfig
 from .regions import RegionsConfig, RegionConfig
 from .rf import RFConfig
 from .routing_policy import RoutingPolicyConfig
@@ -32,11 +33,16 @@ class Config:
     preamble_length: int = 8
     radio: RFConfig | None = None
     routing_policy: RoutingPolicyConfig = field(default_factory=RoutingPolicyConfig)
+    repeater: RepeaterConfig = field(default_factory=RepeaterConfig)
     regions: RegionsConfig | None = None
     rx_delay_base: float = 0.0
     airtime_budget_factor: float = 99.0
 
     def __post_init__(self):
+        if not isinstance(self.repeater, RepeaterConfig):
+            raise ValueError("repeater must be a RepeaterConfig")
+        if self.repeater.discoverable or self.repeater.advert_interval or self.repeater.name is not None:
+            self.repeater.validate_name(self.repeater.name if self.repeater.name is not None else self.name)
         if self.regions is not None and not isinstance(self.regions, RegionsConfig):
             raise ValueError("regions must be a RegionsConfig")
         if not isinstance(self.routing_policy, RoutingPolicyConfig):
@@ -103,6 +109,9 @@ def load_config(path: str | Path) -> Config:
     if "routing_policy" in data:
         _keys(data["routing_policy"], RoutingPolicyConfig.__dataclass_fields__)
         data["routing_policy"] = RoutingPolicyConfig(**data["routing_policy"])
+    if "repeater" in data:
+        _keys(data["repeater"], RepeaterConfig.__dataclass_fields__)
+        data["repeater"] = RepeaterConfig(**data["repeater"])
     if "regions" in data:
         table = data["regions"]
         _keys(table, RegionsConfig.__dataclass_fields__)
