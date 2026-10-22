@@ -10,11 +10,14 @@ from openhop_core.protocol import PacketBuilder
 from openhop_core.protocol.constants import ADVERT_FLAG_IS_REPEATER, ADVERT_FLAG_HAS_LOCATION
 from openhop_core.protocol.packet_utils import calculate_lora_airtime_ms
 from .diagnostics import now
+from .anonymous import AnonymousRequests
 
 
 @dataclass(frozen=True)
 class RepeaterConfig:
     name: str | None = None
+    public_info: bool = False
+    owner_info: str = ""
     discoverable: bool = False
     discovery_modified_at: int = 0
     advert_interval: float = 0.0
@@ -22,6 +25,11 @@ class RepeaterConfig:
     longitude: float | None = None
 
     def __post_init__(self):
+        if type(self.public_info) is not bool:
+            raise ValueError("repeater.public_info must be boolean")
+        if (not isinstance(self.owner_info, str) or len(self.owner_info.encode('utf-8')) > 119
+                or any((ord(c) < 32 and c != '\n') or ord(c) == 127 for c in self.owner_info)):
+            raise ValueError("Invalid public owner_info (maximum 119 UTF-8 bytes)")
         if type(self.discoverable) is not bool:
             raise ValueError("repeater.discoverable must be boolean")
         if type(self.discovery_modified_at) is not int or not 0 <= self.discovery_modified_at <= 0xffffffff:
@@ -55,6 +63,7 @@ class LocalServices:
         self.window_start = 0
         self.request_count = 0
         self.control = ControlHandler(lambda message: None)
+        self.anonymous = AnonymousRequests(self)
 
     def emit(self, event, **fields):
         d = self.dispatcher
@@ -128,15 +137,18 @@ class LocalServices:
         response = PacketBuilder.create_discovery_response(request['tag'], ADVERT_FLAG_IS_REPEATER,
             packet._snr, d.local_identity.get_public_key(), request['prefix_only'])
         delay = self.discovery_delay_ms(response)
-        generation = d.radio.radio.generation
-        self.emit('discover_response_scheduled', planned_delay_ms=delay, **fields)
+        self.queue_response(response, 'discover_response', delay, fields)
+        return reason
+
+    def queue_response(self, response, kind, delay, fields):
+        generation = self.dispatcher.radio.radio.generation
+        self.emit(kind + '_scheduled', planned_delay_ms=delay, **fields)
         completion = {"reported": False}
-        task = self._task(self._send(response, 'discover_response', generation, delay, fields, completion))
+        task = self._task(self._send(response, kind, generation, delay, fields, completion))
         def cancelled_before_start(task):
             if task.cancelled() and not completion["reported"]:
-                self.emit('discover_response_result', success=False, reason='cancelled', **fields)
+                self.emit(kind + '_result', success=False, reason='cancelled', **fields)
         task.add_done_callback(cancelled_before_start)
-        return reason
 
     async def _send(self, packet, kind, generation, delay, fields, completion=None):
         success, reason = False, 'not_sent'

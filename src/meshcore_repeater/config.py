@@ -41,7 +41,7 @@ class Config:
     def __post_init__(self):
         if not isinstance(self.repeater, RepeaterConfig):
             raise ValueError("repeater must be a RepeaterConfig")
-        if self.repeater.discoverable or self.repeater.advert_interval or self.repeater.name is not None:
+        if self.repeater.public_info or self.repeater.discoverable or self.repeater.advert_interval or self.repeater.name is not None:
             self.repeater.validate_name(self.repeater.name if self.repeater.name is not None else self.name)
         if self.regions is not None and not isinstance(self.regions, RegionsConfig):
             raise ValueError("regions must be a RegionsConfig")

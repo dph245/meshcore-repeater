@@ -151,6 +151,12 @@ class ManagedDispatcher(Dispatcher):
             if self.closed or (generation is not None and generation != self.radio.radio.generation):
                 trace.decision, trace.reason = "policy_blocked", "closed_or_stale_reception"
                 return
+            if trace.received["valid"] and trace.received["packet_type"] == 7:
+                pkt = Packet()
+                pkt.read_from(data)
+                if await self.local_services.anonymous.receive(pkt, trace.received["rx_id"]):
+                    trace.decision, trace.reason = "not_forwardable", "local_anon_request"
+                    return
             if trace.received["valid"] and trace.received["packet_type"] == 11:
                 pkt = Packet()
                 pkt.read_from(data)
