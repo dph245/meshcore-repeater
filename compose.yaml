@@ -1,0 +1,39 @@
+name: meshcore-repeater
+services:
+  repeater:
+    image: ${REPEATER_IMAGE:?Use deploy.sh to select a release image}
+    container_name: meshcore-repeater
+    user: "10001:10001"
+    read_only: true
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 45s
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m,mode=1777
+      - /run/meshcore-repeater:rw,noexec,nosuid,size=1m,uid=10001,gid=10001,mode=0700
+    volumes:
+      - type: bind
+        source: /etc/meshcore-repeater/config.local.toml
+        target: /etc/meshcore-repeater/config.local.toml
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /etc/meshcore-repeater/identity.key
+        target: /etc/meshcore-repeater/identity.key
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: [CMD, python, -m, meshcore_repeater.runtime, health]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"

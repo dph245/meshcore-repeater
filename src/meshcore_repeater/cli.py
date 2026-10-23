@@ -27,6 +27,11 @@ async def run(config, stop, *, factory=None, emit=print, enable_rf_tx=False):
     radios = []
     dispatcher = None
     maintenance = None
+    from .runtime import publish_status
+    async def report_status():
+        while True:
+            publish_status(radios, config.mode)
+            await asyncio.sleep(2)
     # Validate all credentials before opening any endpoint.
     tokens = {}
     for entry in config.radios:
@@ -34,6 +39,7 @@ async def run(config, stop, *, factory=None, emit=print, enable_rf_tx=False):
         if token is None or (entry.token_env and not token):
             raise ValueError(f"Missing token environment variable for radio {entry.id}")
         tokens[entry.id] = token
+    status_task = asyncio.create_task(report_status())
     try:
         for entry in config.radios:
             if stop.is_set():
@@ -95,6 +101,8 @@ async def run(config, stop, *, factory=None, emit=print, enable_rf_tx=False):
             except TimeoutError:
                 await asyncio.gather(*(radio.heartbeat() for radio in radios))
     finally:
+        status_task.cancel()
+        await asyncio.gather(status_task, return_exceptions=True)
         for radio in radios:
             if isinstance(radio, RepeaterRadio):
                 radio.disarm()

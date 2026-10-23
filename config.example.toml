@@ -1,6 +1,8 @@
 # Exactly one modem. The second OpenHop modem remains independently operated.
 mode = "observe" # observe | simulate | repeater
 name = "meshcore-repeater"
+# Production: replace identity_path with private_key_file = "/etc/meshcore-repeater/identity.key"
+# Use exactly one option; existing binary identity, never generate during deployment.
 identity_path = "~/.local/share/meshcore-repeater/identity.key"
 format = "jsonl" # human | jsonl
 heartbeat_interval = 15.0

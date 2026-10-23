@@ -1,0 +1,8 @@
+# Allowlist: local configuration, keys, Git, logs and research never enter context.
+**
+!Dockerfile
+!requirements.lock
+!pyproject.toml
+!src/
+!src/meshcore_repeater/
+!src/meshcore_repeater/*.py

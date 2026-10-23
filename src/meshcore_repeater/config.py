@@ -97,6 +97,10 @@ def _seconds(value):
 def load_config(path: str | Path) -> Config:
     with open(path, "rb") as stream:
         data = tomllib.load(stream)
+    if "private_key_file" in data:
+        if "identity_path" in data:
+            raise ValueError("Use only one of private_key_file and identity_path")
+        data["identity_path"] = data.pop("private_key_file")
     _keys(data, Config.__dataclass_fields__)
     if "radio" in data:
         if set(data) & {"spreading_factor", "bandwidth", "coding_rate", "preamble_length"}:

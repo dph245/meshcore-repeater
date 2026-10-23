@@ -10,3 +10,16 @@ dist/
 config.local.toml
 *.key
 *.log
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.pfx
+*.seed
+config.*.toml
+!config.example.toml
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+.deploy/

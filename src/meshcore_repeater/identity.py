@@ -7,13 +7,14 @@ import tempfile
 from openhop_core.protocol import LocalIdentity
 
 
-def _directory(path):
+def _directory(path, *, create=True):
     path = Path(path).expanduser().absolute()
     # Reject symlinks in every existing path component.
     for component in (path, *path.parents):
         if component.is_symlink():
             raise ValueError("Identity path must not contain symlinks")
-    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if create:
+        path.mkdir(mode=0o700, parents=True, exist_ok=True)
     info = path.stat()
     if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
         raise ValueError("Identity directory must be owned by this user with mode 0700")
@@ -22,7 +23,7 @@ def _directory(path):
 
 def load_identity(path):
     path = Path(path).expanduser().absolute()
-    _directory(path.parent)
+    _directory(path.parent, create=False)
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as stream:
         info = os.fstat(stream.fileno())

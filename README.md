@@ -264,3 +264,8 @@ die Sperre entspricht der strikten Firmware-Loopstrategie.
 
 Ursache, Logfelder, rekonstruierte Loopsequenzen und Regressionen:
 [Flood-Loop-Prävention und Dedup](docs/flood-loop-prevention.md).
+
+## Docker-Produktionsbetrieb
+
+Einrichtung des separaten Git-Servers und Produktions-Pis, externe Identität,
+explizite Release-Deployments und Rollback: [Deployment-Anleitung](docs/deployment.md).
