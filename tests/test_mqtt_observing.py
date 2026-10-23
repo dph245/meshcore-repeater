@@ -13,6 +13,7 @@ from meshcore_repeater.cli import run
 from meshcore_repeater.config import Config, RadioConfig, load_config
 from meshcore_repeater.identity import create_identity
 from meshcore_repeater.mqtt import MQTTConfig, Publisher, rx_message
+from meshcore_repeater.observer import record
 from meshcore_repeater.noise import NoiseConfig, NoiseMonitor, NoiseReading
 from meshcore_repeater.radio import Reception, RxOnlyRadio
 from test_observer import Modem, rx_frame, mesh_packet
@@ -27,24 +28,25 @@ def reception(data=b'\x15\x00\x00\xff'):
 def test_exact_message_and_full_identity():
     rx = reception()
     expected = dict(origin='West', origin_id=KEYS[0], timestamp=rx.timestamp,
-                    type='PACKET', direction='rx', raw='150000FF', SNR='-3.5', RSSI='-98')
-    assert rx_message(rx, 'West', KEYS[0]) == expected
+                    type='PACKET', direction='rx', raw='150000FF', SNR='-3.5', RSSI='-98',
+                    hash=record(rx)['dedup_key'].upper())
+    assert rx_message(rx, 'West', KEYS[0], record(rx)['meshcore_id']) == expected
     publishers = [Publisher(MQTTConfig(), 'Same name', key) for key in KEYS]
     assert publishers[0].topic != publishers[1].topic
     assert publishers[0].client_id != publishers[1].client_id
-    assert rx_message(rx, 'West', KEYS[1])['origin_id'] != expected['origin_id']
+    assert rx_message(rx, 'West', KEYS[1], record(rx)['meshcore_id'])['origin_id'] != expected['origin_id']
 
 
 def test_queue_bounded_and_no_client_in_callback():
     factory = Mock(side_effect=AssertionError('client created in callback'))
     publisher = Publisher(MQTTConfig(queue_size=2), 'West', KEYS[0], client_factory=factory)
     for _ in range(10):
-        publisher.observe(reception())
+        publisher.observe(reception(), record(reception())["meshcore_id"])
     assert publisher.queue.qsize() == 2
     assert publisher.dropped == 8
     factory.assert_not_called()
     publisher.close()
-    publisher.observe(reception())
+    publisher.observe(reception(), record(reception())["meshcore_id"])
     assert publisher.queue.qsize() == 2
 
 
@@ -109,8 +111,8 @@ async def test_real_client_broker_failure_reconnect_qos_retain_and_expiry(caplog
     broker = Broker()
     server = await asyncio.start_server(broker.handle, '127.0.0.1', 0)
     publisher = Publisher(MQTTConfig(host='127.0.0.1', port=server.sockets[0].getsockname()[1]), 'West', KEYS[0])
-    publisher.queue.put_nowait((time.monotonic()-100, 'packets', reception(), False))
-    publisher.observe(reception())
+    publisher.queue.put_nowait((time.monotonic()-100, 'packets', (reception(), record(reception())['meshcore_id']), False))
+    publisher.observe(reception(), record(reception())["meshcore_id"])
     publisher.start()
     try:
         await until(lambda: publisher.failures >= 1)
@@ -118,17 +120,17 @@ async def test_real_client_broker_failure_reconnect_qos_retain_and_expiry(caplog
         await until(lambda: publisher.published == 1)
         assert publisher.expired == 1
         for _ in range(2):
-            publisher.observe(reception())
+            publisher.observe(reception(), record(reception())["meshcore_id"])
         publisher.offer('status', {'stats': {'noise_floor': None}}, retain=True)
         await until(lambda: publisher.published == 4)
         assert broker.connections >= 2
         assert len(broker.messages) == 4
         assert [m[2] for m in broker.messages] == [0x32, 0x32, 0x32, 0x33]
-        assert all(m[1] == rx_message(reception(), 'West', KEYS[0]) for m in broker.messages[:3])
+        assert all(m[1] == rx_message(reception(), 'West', KEYS[0], record(reception())['meshcore_id']) for m in broker.messages[:3])
         for writer in broker.writers:
             writer.close()
         await until(lambda: publisher.failures >= 2)
-        publisher.observe(reception())
+        publisher.observe(reception(), record(reception())["meshcore_id"])
         await until(lambda: publisher.published == 5, timeout=7)
     finally:
         await asyncio.to_thread(publisher.close)
@@ -168,7 +170,7 @@ async def test_observing_before_duplicate_invalid_and_routing_filters(tmp_path, 
             writer.write(rx_frame(packet))
         await writer.drain()
         await until(lambda: publisher.queue.qsize() == 3)
-        assert [publisher.queue.get_nowait()[2].data for _ in packets] == packets
+        assert [publisher.queue.get_nowait()[2][0].data for _ in packets] == packets
         assert len([e for e in lines if e['event'] == 'rx']) == 3
         assert any(e['event'] == 'routing_decision' for e in lines)
         if blocked:

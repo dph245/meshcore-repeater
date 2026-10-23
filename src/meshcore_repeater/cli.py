@@ -56,9 +56,9 @@ async def run(config, stop, *, factory=None, emit=print, enable_rf_tx=False):
             def receive(rx):
                 if stop.is_set():
                     return
-                if publisher is not None:
-                    publisher.observe(rx)
                 item = record(rx)
+                if publisher is not None:
+                    publisher.observe(rx, item["meshcore_id"])
                 item["mode"] = config.mode
                 emit(format_record(item, config.format))
                 if rx.forwarding_block_reason:

@@ -49,11 +49,16 @@ class MQTTConfig:
             raise ValueError("Invalid MQTT topic or client_id length")
 
 
-def rx_message(rx, name, public_key):
+def rx_message(rx, name, public_key, meshcore_id):
     # No parsing, reconstruction, filtering or deduplication of the packet.
-    return dict(origin=name, origin_id=public_key, timestamp=rx.timestamp,
+    message = dict(origin=name, origin_id=public_key, timestamp=rx.timestamp,
                 type="PACKET", direction="rx", raw=rx.data.hex().upper(),
                 SNR=f"{rx.snr:.1f}", RSSI=str(rx.rssi))
+    if meshcore_id is not None:
+        # MeshCore firmware MAX_HASH_SIZE=8; OpenHop exposes the full SHA-256.
+        # OnAir groups by this exact field, not by raw bytes or observer identity.
+        message["hash"] = meshcore_id[:16].upper()
+    return message
 
 
 class Publisher:
@@ -101,9 +106,9 @@ class Publisher:
         except queue.Full:
             self.dropped += 1  # logged by the worker, never by the RX callback
 
-    def observe(self, rx):
+    def observe(self, rx, meshcore_id):
         # Store the immutable Reception; even hex/JSON serialization runs off-loop.
-        self.offer("packets", rx)
+        self.offer("packets", (rx, meshcore_id))
 
     def _pump_until(self, client, condition):
         deadline = time.monotonic() + 5.0
@@ -142,7 +147,8 @@ class Publisher:
                         self.expired += 1
                         continue
                     if leaf == "packets":
-                        payload = rx_message(payload, self.name, self.public_key)
+                        rx, meshcore_id = payload
+                        payload = rx_message(rx, self.name, self.public_key, meshcore_id)
                     info = client.publish(self.topic + "/" + leaf,
                                           json.dumps(payload, allow_nan=False, separators=(",", ":")),
                                           qos=1, retain=retain)
