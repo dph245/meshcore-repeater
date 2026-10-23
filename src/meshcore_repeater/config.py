@@ -4,6 +4,8 @@ import math
 from pathlib import Path
 import tomllib
 
+from .mqtt import MQTTConfig
+from .noise import NoiseConfig
 from .local_services import RepeaterConfig
 from .regions import RegionsConfig, RegionConfig
 from .rf import RFConfig
@@ -22,6 +24,8 @@ class RadioConfig:
 @dataclass(frozen=True)
 class Config:
     radios: tuple[RadioConfig, ...]
+    mqtt: MQTTConfig = field(default_factory=MQTTConfig)
+    noise_floor: NoiseConfig = field(default_factory=NoiseConfig)
     format: str = "human"
     heartbeat_interval: float = 15.0
     mode: str = "observe"
@@ -39,6 +43,8 @@ class Config:
     airtime_budget_factor: float = 99.0
 
     def __post_init__(self):
+        if not isinstance(self.mqtt, MQTTConfig) or not isinstance(self.noise_floor, NoiseConfig):
+            raise ValueError("Invalid observer configuration")
         if not isinstance(self.repeater, RepeaterConfig):
             raise ValueError("repeater must be a RepeaterConfig")
         if self.repeater.public_info or self.repeater.discoverable or self.repeater.advert_interval or self.repeater.name is not None:
@@ -102,6 +108,10 @@ def load_config(path: str | Path) -> Config:
             raise ValueError("Use only one of private_key_file and identity_path")
         data["identity_path"] = data.pop("private_key_file")
     _keys(data, Config.__dataclass_fields__)
+    for section, cls in (("mqtt", MQTTConfig), ("noise_floor", NoiseConfig)):
+        if section in data:
+            _keys(data[section], cls.__dataclass_fields__)
+            data[section] = cls(**data[section])
     if "radio" in data:
         if set(data) & {"spreading_factor", "bandwidth", "coding_rate", "preamble_length"}:
             raise ValueError("Do not mix [radio] with legacy airtime options")

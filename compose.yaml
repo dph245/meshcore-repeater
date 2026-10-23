@@ -28,11 +28,10 @@ services:
         bind:
           create_host_path: false
     healthcheck:
-      test: [CMD, python, -m, meshcore_repeater.runtime, health]
-      interval: 5s
-      timeout: 3s
-      retries: 3
-      start_period: 30s
+      disable: true
+    environment:
+      MQTT_USERNAME: ${MQTT_USERNAME:-}
+      MQTT_PASSWORD: ${MQTT_PASSWORD:-}
     logging:
       driver: json-file
       options:

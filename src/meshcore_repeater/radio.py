@@ -35,6 +35,7 @@ class Reception:
     generation: int | None = None
     rx_id: str = field(default_factory=lambda: uuid4().hex)
     forwarding_block_reason: str | None = None
+    signal_rssi: int | None = None
 
 
 class RxOnlyRadio(TCPLoRaRadio):
@@ -92,7 +93,8 @@ class RxOnlyRadio(TCPLoRaRadio):
         observation = Reception(datetime.now(timezone.utc).isoformat(), self.radio_id,
                                 bytes(payload[6:]), rssi, snr_x10 / 10.0, self.generation,
                                 forwarding_block_reason="rf_configuration_in_progress"
-                                if getattr(self, "_rf_configuring", False) else None)
+                                if getattr(self, "_rf_configuring", False) else None,
+                                signal_rssi=signal_rssi)
         if self._event_loop and not self._stop_event.is_set():
             self._event_loop.call_soon_threadsafe(self.on_receive, observation)
 
@@ -100,6 +102,17 @@ class RxOnlyRadio(TCPLoRaRadio):
         self.generation += 1
         self._receive_ready = False
         super()._close_sock()
+
+    def noise_reading(self):
+        from .noise import NoiseReading
+        # Existing CMD_NOISE_RESP is only a cached int16: no validity or age.
+        # Do not query it: _command_lock would also delay CAD/TX on timeout.
+        reason = "unsupported_measurement_metadata"
+        if not self._receive_ready or getattr(self, "_rf_configuring", False):
+            reason = "radio_not_ready"
+        elif self._tx_lock.locked():
+            reason = "radio_busy"
+        return NoiseReading(reason=reason)
 
     async def heartbeat(self):
         if not self._receive_ready:

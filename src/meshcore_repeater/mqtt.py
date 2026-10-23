@@ -1,0 +1,179 @@
+"""Observer-compatible MQTT, isolated from the radio event loop by a bounded queue."""
+from dataclasses import dataclass
+import json
+import logging
+import math
+import os
+import queue
+import threading
+import time
+
+LOG = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class MQTTConfig:
+    enabled: bool = False
+    host: str = ""
+    port: int = 1883
+    transport: str = "tcp"
+    tls: bool = False
+    username_env: str = "MQTT_USERNAME"
+    password_env: str = "MQTT_PASSWORD"
+    topic: str = "meshcore/XXX/{public_key}"
+    client_id: str = "repeater-{public_key}"
+    queue_size: int = 256
+    max_age: float = 60.0
+
+    def __post_init__(self):
+        for value in (self.enabled, self.tls):
+            if type(value) is not bool:
+                raise ValueError("MQTT flags must be boolean")
+        for value in (self.host, self.username_env, self.password_env, self.topic, self.client_id):
+            if not isinstance(value, str) or any(ord(c) < 32 for c in value):
+                raise ValueError("Invalid MQTT text option")
+        if self.enabled and not self.host.strip():
+            raise ValueError("MQTT requires a broker host")
+        if self.transport not in ("tcp", "websockets"):
+            raise ValueError("Invalid MQTT transport")
+        if type(self.port) is not int or not 1 <= self.port <= 65535:
+            raise ValueError("Invalid MQTT port")
+        if type(self.queue_size) is not int or not 1 <= self.queue_size <= 65536:
+            raise ValueError("Invalid MQTT queue size")
+        if type(self.max_age) not in (float, int) or not math.isfinite(self.max_age) or not 1 <= self.max_age <= 300:
+            raise ValueError("Invalid MQTT maximum queue age")
+        for value in (self.topic, self.client_id):
+            if "{public_key}" not in value or any(c in value.replace("{public_key}", "") for c in "{}+#"):
+                raise ValueError("MQTT topic and client_id must contain {public_key}, without other placeholders or wildcards")
+        if self.topic.endswith("/") or len(self.topic.encode()) > 512 or len(self.client_id.encode()) > 128:
+            raise ValueError("Invalid MQTT topic or client_id length")
+
+
+def rx_message(rx, name, public_key):
+    # No parsing, reconstruction, filtering or deduplication of the packet.
+    return dict(origin=name, origin_id=public_key, timestamp=rx.timestamp,
+                type="PACKET", direction="rx", raw=rx.data.hex().upper(),
+                SNR=f"{rx.snr:.1f}", RSSI=str(rx.rssi))
+
+
+class Publisher:
+    def __init__(self, config, name, public_key, *, client_factory=None):
+        self.config, self.name, self.public_key = config, name, public_key
+        self.topic = config.topic.replace("{public_key}", public_key)
+        self.client_id = config.client_id.replace("{public_key}", public_key)
+        self.queue = queue.Queue(maxsize=config.queue_size)
+        self.stopping = threading.Event()
+        self.thread = None
+        self.dropped = 0
+        self.expired = 0
+        self.failures = 0
+        self.published = 0
+        self.connected = False
+        self.client_factory = client_factory or self._client
+
+    def _client(self):
+        import paho.mqtt.client as mqtt
+        client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=self.client_id,
+                             transport=self.config.transport, reconnect_on_failure=False)
+        client.connect_timeout = 3.0
+        client.max_queued_messages_set(1)
+        client.max_inflight_messages_set(1)
+        username = os.environ.get(self.config.username_env)
+        password = os.environ.get(self.config.password_env)
+        if password and not username:
+            raise ValueError("MQTT username missing")
+        if username:
+            client.username_pw_set(username, password)
+        if self.config.tls:
+            client.tls_set()  # system CA verification, including hostname
+        return client
+
+    def start(self):
+        LOG.info("MQTT observer=%s starting", self.public_key)
+        self.thread = threading.Thread(target=self._run, name="mqtt-observer", daemon=True)
+        self.thread.start()
+
+    def offer(self, leaf, payload, *, retain=False):
+        if self.stopping.is_set():
+            return
+        try:
+            self.queue.put_nowait((time.monotonic(), leaf, payload, retain))
+        except queue.Full:
+            self.dropped += 1  # logged by the worker, never by the RX callback
+
+    def observe(self, rx):
+        # Store the immutable Reception; even hex/JSON serialization runs off-loop.
+        self.offer("packets", rx)
+
+    def _pump_until(self, client, condition):
+        deadline = time.monotonic() + 5.0
+        while not condition():
+            if self.stopping.is_set() or time.monotonic() >= deadline:
+                raise TimeoutError()
+            if client.loop(timeout=0.1) != 0:
+                raise ConnectionError()
+
+    def _run(self):
+        backoff = 1.0
+        logged_drops = 0
+        last_drop_log = 0.0
+        while not self.stopping.is_set():
+            client = None
+            try:
+                client = self.client_factory()
+                client.connect(self.config.host, self.config.port, keepalive=30)
+                self._pump_until(client, client.is_connected)
+                self.connected = True
+                LOG.info("MQTT observer=%s connected", self.public_key)
+                stable_since = time.monotonic()
+                while not self.stopping.is_set():
+                    if self.dropped != logged_drops and time.monotonic() - last_drop_log >= 10:
+                        logged_drops, last_drop_log = self.dropped, time.monotonic()
+                        LOG.warning("MQTT queue losses=%d observer=%s", logged_drops, self.public_key)
+                    if time.monotonic() - stable_since >= 30:
+                        backoff = 1.0
+                    if client.loop(timeout=0.05) != 0:
+                        raise ConnectionError()
+                    try:
+                        created, leaf, payload, retain = self.queue.get_nowait()
+                    except queue.Empty:
+                        continue
+                    if time.monotonic() - created > self.config.max_age:
+                        self.expired += 1
+                        continue
+                    if leaf == "packets":
+                        payload = rx_message(payload, self.name, self.public_key)
+                    info = client.publish(self.topic + "/" + leaf,
+                                          json.dumps(payload, allow_nan=False, separators=(",", ":")),
+                                          qos=1, retain=retain)
+                    if info.rc != 0:
+                        raise ConnectionError()
+                    self._pump_until(client, info.is_published)
+                    self.published += 1
+            except Exception:
+                # Never print broker exception text: it may contain credentials.
+                if not self.stopping.is_set():
+                    self.failures += 1
+                    LOG.warning("MQTT failure observer=%s failures=%d queue_losses=%d expired=%d reconnect_in=%.0fs",
+                                self.public_key, self.failures, self.dropped, self.expired, backoff)
+            finally:
+                self.connected = False
+                if client is not None:
+                    try:
+                        client.disconnect()
+                        client.loop(timeout=0.01)
+                    except Exception:
+                        pass
+            # Fresh client on reconnect discards unacknowledged internal messages.
+            # At most queue_size entries plus one in-flight message exist.
+            self.stopping.wait(backoff)
+            backoff = min(60.0, backoff * 2)
+        LOG.info("MQTT stopped observer=%s published=%d failures=%d queue_losses=%d expired=%d",
+                 self.public_key, self.published, self.failures, self.dropped, self.expired)
+
+    def close(self):
+        self.stopping.set()
+        if self.thread is not None:
+            self.thread.join(timeout=6.0)
+            if self.thread.is_alive():
+                LOG.warning("MQTT worker still resolving/connecting; daemon will exit with process")

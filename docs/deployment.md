@@ -166,14 +166,10 @@ docker compose up -d --build
 ```
 
 Dieser Befehl startet den regulären Repeater einschließlich seiner konfigurierten
-Funkfunktion. Er ist kein Offline-Test. Der Healthcheck selbst sendet nichts: Er liest
-einen frischen Status-Snapshot und unterscheidet Prozess-, TCP- und RF-Bereitschaft.
-`up -d` wartet nicht auf einen gesunden Dienst; anschließend `docker compose ps` und
-Logs prüfen. Optional auf Bereitschaft warten:
-
-```bash
-docker compose up -d --build --wait --wait-timeout 120
-```
+Funkfunktion. Er ist kein Offline-Test. Der automatische Docker-Healthcheck ist
+wegen seiner CPU-Last deaktiviert. Die manuelle passive Statusdiagnose liest
+nur den Status-Snapshot und unterscheidet Prozess-, TCP- und RF-Bereitschaft.
+Nach dem Start `docker compose ps` und Logs prüfen.
 
 Das Root-Dateisystem ist read-only. Temporäre Daten liegen auf begrenztem tmpfs.
 Capabilities sind entfernt, Privilegienerweiterung ist gesperrt. Docker-Logs sind auf

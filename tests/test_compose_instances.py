@@ -44,7 +44,7 @@ def test_isolated_projects(tmp_path):
         assert service['image'] == f'meshcore-repeater-{suffix}:local'
         assert service['user'] == '10001:10001'
         assert service['read_only'] and service['restart'] == 'unless-stopped'
-        assert service['healthcheck']['test'] == ['CMD', 'python', '-m', 'meshcore_repeater.runtime', 'health']
+        assert service['healthcheck']['disable'] is True
         assert service['logging']['options'] == {'max-file': '3', 'max-size': '10m'}
         assert not service.get('ports') and not service.get('network_mode')
         for volume, filename in zip(service['volumes'], ('config.local.toml', 'identity.key')):

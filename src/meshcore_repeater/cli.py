@@ -11,6 +11,8 @@ from .radio import RxOnlyRadio, RepeaterRadio
 from .identity import create_identity, load_identity
 from .repeater import Backend, ManagedDispatcher
 from .diagnostics import RoutingTrace, now
+from .mqtt import Publisher
+from .noise import NoiseMonitor
 
 
 async def run(config, stop, *, factory=None, emit=print, enable_rf_tx=False):
@@ -18,7 +20,7 @@ async def run(config, stop, *, factory=None, emit=print, enable_rf_tx=False):
         raise ValueError("repeater requires --enable-rf-tx on every start")
     if enable_rf_tx and config.mode != "repeater":
         raise ValueError("--enable-rf-tx requires mode=repeater")
-    identity = load_identity(config.identity_path) if config.mode != "observe" else None
+    identity = load_identity(config.identity_path) if config.mode != "observe" or config.mqtt.enabled or config.noise_floor.enabled else None
     if config.mode == "repeater":
         config.require_live_rf()
     if factory is None:
@@ -27,6 +29,8 @@ async def run(config, stop, *, factory=None, emit=print, enable_rf_tx=False):
     radios = []
     dispatcher = None
     maintenance = None
+    publisher = None
+    noise_tasks = []
     from .runtime import publish_status
     async def report_status():
         while True:
@@ -41,6 +45,9 @@ async def run(config, stop, *, factory=None, emit=print, enable_rf_tx=False):
         tokens[entry.id] = token
     status_task = asyncio.create_task(report_status())
     try:
+        if config.mqtt.enabled:
+            publisher = Publisher(config.mqtt, config.name, identity.get_public_key().hex().upper())
+            publisher.start()
         for entry in config.radios:
             if stop.is_set():
                 break
@@ -49,6 +56,8 @@ async def run(config, stop, *, factory=None, emit=print, enable_rf_tx=False):
             def receive(rx):
                 if stop.is_set():
                     return
+                if publisher is not None:
+                    publisher.observe(rx)
                 item = record(rx)
                 item["mode"] = config.mode
                 emit(format_record(item, config.format))
@@ -77,7 +86,7 @@ async def run(config, stop, *, factory=None, emit=print, enable_rf_tx=False):
                             connect_timeout=entry.connect_timeout, token=tokens[entry.id],
                             on_receive=receive, **options)
             radios.append(radio)
-            if identity is not None:
+            if identity is not None and config.mode != "observe":
                 backend = Backend(config, radio, lambda item: emit(format_record(item, config.format)))
                 dispatcher = ManagedDispatcher(backend, identity, config)
                 maintenance = asyncio.create_task(dispatcher.run_forever())
@@ -93,6 +102,11 @@ async def run(config, stop, *, factory=None, emit=print, enable_rf_tx=False):
                 raise
             if config.mode == "repeater" and not radio.rf_ready:
                 raise RuntimeError("RF startup check failed; TX remains blocked (see rf_state)")
+            if config.noise_floor.enabled:
+                monitor = NoiseMonitor(config.noise_floor, radio, config.name, identity.get_public_key().hex().upper(),
+                    lambda item: emit(format_record(item, config.format)), publisher)
+                await monitor.sample()
+                noise_tasks.append(asyncio.create_task(monitor.run()))
             if dispatcher is not None:
                 dispatcher.local_services.start()
         while not stop.is_set():
@@ -101,6 +115,11 @@ async def run(config, stop, *, factory=None, emit=print, enable_rf_tx=False):
             except TimeoutError:
                 await asyncio.gather(*(radio.heartbeat() for radio in radios))
     finally:
+        for task in noise_tasks:
+            task.cancel()
+        await asyncio.gather(*noise_tasks, return_exceptions=True)
+        if publisher is not None:
+            publisher.stopping.set()
         status_task.cancel()
         await asyncio.gather(status_task, return_exceptions=True)
         for radio in radios:
@@ -114,6 +133,8 @@ async def run(config, stop, *, factory=None, emit=print, enable_rf_tx=False):
         finally:
             results = await asyncio.gather(*(asyncio.to_thread(r.cleanup) for r in radios),
                                            return_exceptions=True)
+            if publisher is not None:
+                await asyncio.to_thread(publisher.close)
             for result in results:
                 if isinstance(result, BaseException):
                     raise result

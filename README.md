@@ -284,3 +284,10 @@ Konfiguration und bestehende Identity liegen außerhalb des Images an den in `.e
 angegebenen Hostpfaden und werden schreibgeschützt eingebunden.
 Einrichtung, Startprüfungen, Updates und Rückkehr zu einem früheren Git-Stand:
 [Docker-Compose-Anleitung](docs/deployment.md).
+
+## Optionales MQTT-Observing (Sprint 3g)
+
+[Konfiguration für West/Ost, Protokollprüfung und Noise-Floor-Grenze](docs/sprint-3g.md).
+MQTT ist standardmäßig aus. RX wird vor Deduplication/Routing mit vollständigem
+Public Key als Observer-ID publiziert. Der aktuelle OpenHop-TCP-Noise-Cache hat
+keine Gültigkeits-/Altersmetadaten; deshalb wird er als nicht verfügbar gemeldet.

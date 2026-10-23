@@ -1,6 +1,7 @@
 """Production entrypoint and passive health snapshot; never opens a radio itself."""
 import argparse
 import json
+import logging
 import os
 from pathlib import Path
 import time
@@ -92,6 +93,7 @@ def health():
 
 
 def main():
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     parser = argparse.ArgumentParser()
     parser.add_argument('action', choices=['start', 'preflight', 'health', 'version'])
     args = parser.parse_args()

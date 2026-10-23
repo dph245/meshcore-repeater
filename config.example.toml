@@ -80,3 +80,23 @@ advert_interval = 0 # seconds; 0=off, otherwise 120..86400; zero-hop only
 # discovery_modified_at = 0 # persistent uint32 epoch for DISCOVER since comparison
 # latitude = 52.0           # location only with both fields explicitly configured
 # longitude = 10.0
+
+# Optional observer for this instance; identity comes from identity_path.
+[mqtt]
+enabled = false
+host = "broker.example.invalid"
+port = 1883
+transport = "tcp"                 # tcp or websockets
+# tls = true                     # system CA + hostname verification; normally port 8883
+username_env = "MQTT_USERNAME"
+password_env = "MQTT_PASSWORD"
+topic = "meshcore/XXX/{public_key}" # replace XXX with the existing observer IATA
+client_id = "repeater-{public_key}"
+queue_size = 256
+max_age = 60.0                     # discard queued packets older than this many seconds
+
+[noise_floor]
+enabled = false
+interval = 300.0
+# Current OpenHop TCP firmware lacks sample validity/age: reports unavailable.
+# See docs/sprint-3g.md before enabling.
