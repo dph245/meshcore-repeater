@@ -1,9 +1,9 @@
-name: meshcore-repeater
+name: meshcore-repeater-${REPEATER_SUFFIX:?Set a unique REPEATER_SUFFIX}
 services:
   repeater:
     build: .
-    image: meshcore-repeater:local
-    container_name: meshcore-repeater
+    image: meshcore-repeater-${REPEATER_SUFFIX:?Set a unique REPEATER_SUFFIX}:local
+    container_name: meshcore-repeater-${REPEATER_SUFFIX:?Set a unique REPEATER_SUFFIX}
     user: "10001:10001"
     read_only: true
     init: true
@@ -16,13 +16,13 @@ services:
       - /run/meshcore-repeater:rw,noexec,nosuid,size=1m,uid=10001,gid=10001,mode=0700
     volumes:
       - type: bind
-        source: /etc/meshcore-repeater/config.local.toml
+        source: ${REPEATER_CONFIG_PATH:?Set an absolute REPEATER_CONFIG_PATH}
         target: /etc/meshcore-repeater/config.local.toml
         read_only: true
         bind:
           create_host_path: false
       - type: bind
-        source: /etc/meshcore-repeater/identity.key
+        source: ${REPEATER_IDENTITY_PATH:?Set an absolute REPEATER_IDENTITY_PATH}
         target: /etc/meshcore-repeater/identity.key
         read_only: true
         bind:

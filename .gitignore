@@ -24,3 +24,6 @@ htmlcov/
 .ruff_cache/
 # Legacy deployment artifacts must remain outside Git.
 .deploy/
+
+# Exported private identities
+*.hex

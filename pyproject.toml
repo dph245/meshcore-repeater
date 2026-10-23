@@ -16,6 +16,7 @@ test = ["pytest>=8", "pytest-asyncio>=0.23"]
 
 [project.scripts]
 meshcore-repeater = "meshcore_repeater.cli:main"
+meshcore-identity = "meshcore_repeater.identity_cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

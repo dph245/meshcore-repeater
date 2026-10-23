@@ -267,6 +267,11 @@ Ursache, Logfelder, rekonstruierte Loopsequenzen und Regressionen:
 
 ## Docker-Produktionsbetrieb
 
+Für jede Instanz einen eigenen Checkout und eine `.env` nach `.env.example` verwenden.
+Die [Compose-Anleitung](docs/deployment.md) enthält Beispiele für `ost` und `west`.
+[Identity-Import/Export](docs/identity.md) erklärt die drei Offline-Kommandos
+`meshcore-identity import`, `export` und `show-public`.
+
 Auf dem eingerichteten Raspberry Pi im Projektverzeichnis:
 
 ```bash
@@ -274,7 +279,7 @@ docker compose up -d --build
 docker compose logs -f --tail=100
 ```
 
-Konfiguration und bestehende Identity liegen außerhalb des Images unter
-`/etc/meshcore-repeater/` und werden schreibgeschützt eingebunden.
+Konfiguration und bestehende Identity liegen außerhalb des Images an den in `.env`
+angegebenen Hostpfaden und werden schreibgeschützt eingebunden.
 Einrichtung, Startprüfungen, Updates und Rückkehr zu einem früheren Git-Stand:
 [Docker-Compose-Anleitung](docs/deployment.md).

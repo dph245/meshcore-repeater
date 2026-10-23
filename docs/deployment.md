@@ -14,6 +14,50 @@ Docker-Daemons und ersetzt den bestehenden Container. Es gibt keine Release-Arch
 kein Deployment-Skript und keine eigene systemd-Unit. Git-Commits oder Pushes starten
 kein Deployment. Den gewünschten Git-Stand bewusst auswählen.
 
+## Unabhängige Instanzen
+
+Jede Instanz erhält einen eigenen Checkout, eine eigene Konfiguration, eine eigene
+Identität und einen eigenen TCP-Modem-Endpunkt. Im jeweiligen Checkout eine `.env`
+anlegen (Vorlage: `.env.example`). Beispiel `/opt/meshcore-repeater-west/.env`:
+
+```dotenv
+REPEATER_SUFFIX=west
+REPEATER_CONFIG_PATH=/etc/meshcore-repeater-west/config.local.toml
+REPEATER_IDENTITY_PATH=/etc/meshcore-repeater-west/identity.key
+```
+
+Beispiel `/opt/meshcore-repeater-ost/.env`:
+
+```dotenv
+REPEATER_SUFFIX=ost
+REPEATER_CONFIG_PATH=/etc/meshcore-repeater-ost/config.local.toml
+REPEATER_IDENTITY_PATH=/etc/meshcore-repeater-ost/identity.key
+```
+
+Absolute Hostpfade verwenden. Suffixe auf demselben Docker-Daemon eindeutig vergeben,
+mit Kleinbuchstaben, Ziffern und Bindestrichen. Keine `COMPOSE_PROJECT_NAME`- oder
+`-p`-Overrides setzen. Der Suffix bestimmt Projekt, Container, Image-Tag und das
+projektspezifische Netzwerk. Den Suffix einer laufenden Instanz nicht ändern;
+sonst bezeichnet Compose ein anderes Projekt.
+
+In **beiden** Containern bleiben die Pfade `/etc/meshcore-repeater/config.local.toml`
+und `/etc/meshcore-repeater/identity.key` gleich. Daher in jeder Konfiguration den
+internen Identity-Pfad verwenden, aber einen jeweils eigenen `[[radios]]`-TCP-Endpunkt
+konfigurieren. Identitäten und Modems nicht zwischen Instanzen teilen. Compose kann
+versehentlich doppelt konfigurierte Identitäten oder Modem-Endpunkte nicht erkennen.
+
+Jeweils im gewünschten Checkout:
+
+```bash
+docker compose up -d --build
+docker compose logs -f
+docker compose down
+```
+
+Damit werden nur Ressourcen dieses Projekts verwaltet. Routingzustände,
+Deduplication, TX-Queue, TCP-Verbindung, tmpfs und rotierende Containerlogs bleiben
+in getrennten Prozessen/Containern. Es gibt kein Bridging oder Multiradio-Core.
+
 ## Einmalige Einrichtung auf dem Pi
 
 Voraussetzungen: Git, Docker Engine und Docker Compose v2 mit Unterstützung für
@@ -51,7 +95,9 @@ Deploy-Hooks benötigt. Keine Git-Zugangsdaten ins Image kopieren.
 /etc/meshcore-repeater/identity.key
 ```
 
-Die bereits verwendete binäre Identity-Datei sicher auf dem Pi bereitstellen.
+Die folgenden Einrichtungspfade sind ein Einzelinstanzbeispiel; für `west`/`ost`
+die jeweiligen Hostpfade aus `.env` verwenden. Die bereits verwendete binäre
+Identity-Datei sicher auf dem Pi bereitstellen.
 Keinen neuen Schlüssel erzeugen. Folgende Einrichtung ist nur beim ersten Mal nötig
 und verweigert das Überschreiben vorhandener Zieldateien:
 
@@ -95,9 +141,8 @@ keine benannten Volumes verwendet. Schlüssel niemals in Git, Image oder Logs au
 
 Vor dem ersten Start alle bisherigen Repeater-Prozesse, Container und Autostarts
 mit derselben Identity oder demselben Radio stoppen. Das gilt auch für den MainPC.
-Nur eine Installation betreiben. Der feste Containername verhindert mehrere gleich
-benannte Container auf demselben Docker-Daemon, aber keine Doppelbelegung über andere
-Rechner oder anders benannte Dienste.
+Pro Identity und Modem nur eine Installation betreiben. Andere Instanzen mit
+eigenen Identitäten und Modems können unabhängig weiterlaufen.
 
 Optionale Offline-Prüfung vor einem Wechsel (öffnet keine Radioverbindung):
 
@@ -208,11 +253,12 @@ cd /opt/meshcore-repeater
 docker compose config --quiet
 ```
 
-Alte und neue Compose-Datei verwenden denselben Projektnamen und Container.
-Vor dem Umstieg optional bauen und offline prüfen, dann die bisherige Instanz mit
-`docker compose down` entfernen und `docker compose up -d --build` ausführen.
+Vor dem Umstieg die bisherige Instanz mit ihrer bisherigen Compose-Datei und
+ihrem bisherigen Projektnamen herunterfahren. Die neue `.env` vergibt einen
+instanzspezifischen Namen; ein `down` mit dem neuen Namen entfernt den alten
+Container nicht. Danach offline prüfen und mit `docker compose up -d --build` starten.
 Alte `.deploy`-Verzeichnisse werden nicht mehr verwendet und nicht automatisch gelöscht.
-Keine zweite Instanz parallel starten.
+Keine zweite Instanz mit derselben Identity oder demselben Modem parallel starten.
 
 ## Lokale Tests ohne Funkhardware
 
@@ -220,7 +266,7 @@ Keine zweite Instanz parallel starten.
 .venv/bin/python -m pytest -q
 docker compose config --quiet
 docker compose build
-python3 tests/container_smoke.py meshcore-repeater:local
+python3 tests/container_smoke.py meshcore-repeater-west:local
 ```
 
 Der Container-Smoke-Test verwendet ausschließlich temporäre Dummy-Dateien und
