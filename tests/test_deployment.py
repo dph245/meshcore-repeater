@@ -1,7 +1,5 @@
 """Offline deployment, identity and passive health regression tests."""
 import json
-import os
-from pathlib import Path
 import subprocess
 import sys
 
@@ -93,72 +91,3 @@ def test_health_is_passive_and_distinguishes_disconnect(tmp_path, monkeypatch, c
     state['timestamp'] = 0
     runtime.STATUS.write_text(json.dumps(state))
     assert runtime.health() == 1
-
-
-@pytest.mark.parametrize('failure', ['', 'build', 'preflight', 'up', 'down'])
-def test_deploy_order_and_rollback(tmp_path, failure):
-    """Exercise the real shell orchestration with a local Git remote and fake Docker."""
-    root = Path(__file__).resolve().parents[1]
-    repo = tmp_path / 'repo'
-    repo.mkdir()
-    keydir = tmp_path / 'config'
-    keydir.mkdir()
-    for name in ('identity.key', 'config.local.toml'):
-        (keydir / name).touch()
-    script = (root / 'deploy.sh').read_text().replace('/etc/meshcore-repeater', str(keydir))
-    (repo / 'deploy.sh').write_text(script)
-    (repo / '.gitignore').write_text('.deploy/\n')
-    (repo / 'compose.yaml').write_text('services: {}\n')
-    def git(*args):
-        return subprocess.check_output(['git', '-C', str(repo), *args], text=True).strip()
-    git('init', '-q')
-    git('config', 'user.email', 'test@example.invalid')
-    git('config', 'user.name', 'Test')
-    git('add', '.')
-    git('commit', '-qm', 'one')
-    old = git('rev-parse', 'HEAD')
-    git('tag', '-a', 'v1.0.0', '-m', 'one')
-    (repo / 'release.txt').write_text('two')
-    git('add', '.')
-    git('commit', '-qm', 'two')
-    git('tag', '-a', 'v1.0.1', '-m', 'two')
-    git('remote', 'add', 'production', str(repo))
-    binpath = tmp_path / 'bin'
-    binpath.mkdir()
-    log = tmp_path / 'docker.log'
-    docker = binpath / 'docker'
-    docker.write_text('''#!/usr/bin/env python3
-import os,sys,json
-args=sys.argv[1:]
-with open(os.environ['DOCKER_LOG'],'a') as f: f.write(json.dumps(args)+'\\n')
-fail=os.environ.get('FAIL','')
-if args[0]=='info': print('aarch64')
-if args[:2]==['image','inspect']: sys.exit(1)
-if fail=='build' and args[0]=='build': sys.exit(1)
-if fail=='preflight' and args[-1]=='preflight': sys.exit(1)
-if args[0]=='compose':
-    candidate=os.environ['OLD'] not in ' '.join(args)
-    if fail=='up' and 'up' in args and candidate: sys.exit(1)
-    if fail=='down' and 'down' in args: sys.exit(1)
-''')
-    docker.chmod(0o755)
-    env = dict(os.environ, PATH=str(binpath)+':'+os.environ['PATH'], DOCKER_LOG=str(log), OLD=old)
-    first = subprocess.run(['bash', str(repo / 'deploy.sh'), 'v1.0.0'], env=env, capture_output=True)
-    assert first.returncode == 0, first.stderr.decode()
-    log.write_text('')
-    result = subprocess.run(['bash', str(repo / 'deploy.sh'), 'v1.0.1'], env=dict(env, FAIL=failure), capture_output=True)
-    events = [json.loads(line) for line in log.read_text().splitlines()]
-    downs = [i for i,e in enumerate(events) if e[0]=='compose' and 'down' in e]
-    ups = [i for i,e in enumerate(events) if e[0]=='compose' and 'up' in e]
-    assert result.returncode == (0 if not failure else 1)
-    if failure in ('build', 'preflight'):
-        assert not downs and not ups
-    elif failure == 'down':
-        assert len(downs) == 1 and not ups
-    elif failure == 'up':
-        assert downs[0] < ups[0] < downs[1] < ups[1]
-        assert old in ' '.join(events[ups[1]])
-    else:
-        assert downs[0] < ups[0]
-    if failure:
-        assert (repo / '.deploy/current').read_text().strip() == old

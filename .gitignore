@@ -22,4 +22,5 @@ config.*.toml
 htmlcov/
 .mypy_cache/
 .ruff_cache/
+# Legacy deployment artifacts must remain outside Git.
 .deploy/

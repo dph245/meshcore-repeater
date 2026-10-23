@@ -1,7 +1,8 @@
 name: meshcore-repeater
 services:
   repeater:
-    image: ${REPEATER_IMAGE:?Use deploy.sh to select a release image}
+    build: .
+    image: meshcore-repeater:local
     container_name: meshcore-repeater
     user: "10001:10001"
     read_only: true

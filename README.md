@@ -267,5 +267,14 @@ Ursache, Logfelder, rekonstruierte Loopsequenzen und Regressionen:
 
 ## Docker-Produktionsbetrieb
 
-Einrichtung des separaten Git-Servers und Produktions-Pis, externe Identität,
-explizite Release-Deployments und Rollback: [Deployment-Anleitung](docs/deployment.md).
+Auf dem eingerichteten Raspberry Pi im Projektverzeichnis:
+
+```bash
+docker compose up -d --build
+docker compose logs -f --tail=100
+```
+
+Konfiguration und bestehende Identity liegen außerhalb des Images unter
+`/etc/meshcore-repeater/` und werden schreibgeschützt eingebunden.
+Einrichtung, Startprüfungen, Updates und Rückkehr zu einem früheren Git-Stand:
+[Docker-Compose-Anleitung](docs/deployment.md).

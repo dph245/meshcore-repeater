@@ -1,5 +1,9 @@
 # Sprint 3f – Implementierung und lokale Abnahme
 
+> Historischer Abnahmebericht. Der hier beschriebene Release-Archiv-Ablauf wurde
+> inzwischen durch normalen Docker-Compose-Betrieb ersetzt; `deploy.sh` wurde
+> entfernt. Aktuelle Befehle stehen ausschließlich in [deployment.md](deployment.md).
+
 Stand: 2026-10-23. Keine Verbindung zu `192.168.88.40`, `.245` oder `.92` aufgebaut;
 keine echten Funkpakete gesendet. `config.local.toml` und produktive Schlüssel wurden
 nicht bearbeitet. Keine Änderungen an Routing, Flooding, Regionsfiltern, LBT,

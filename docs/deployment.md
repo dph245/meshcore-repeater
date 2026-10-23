@@ -1,257 +1,200 @@
-# Produktionsbetrieb – Sprint 3f
+# MeshCore-Repeater mit Docker Compose
 
-Diese Anleitung wird erst nach ausdrücklicher Freigabe auf den beiden Pis ausgeführt.
-Während der lokalen Implementierung werden `.40`, `.245` und `.92` nicht kontaktiert.
-MainPC: Entwicklung und simulierte Tests; `.40`: ausschließlich Git; `.245`: einziger
-produktiver Repeater; `.92:5055`: vorhandenes Heltec/OpenHop-Modem.
-
-## Voraussetzungen und Freigabe
-
-SSH-Benutzer, Git-Pfad, Distribution und Architektur müssen vor Ort geprüft werden.
-Es gibt keine Push-Hooks, CI-Deployments oder automatische Updates. Ein Release ist
-per geprüftem, annotiertem Tag freizugeben; Tags niemals verschieben. Ein annotierter
-Tag ist keine kryptographische Signatur: SSH-Zugriff und Tag-Freigaben sind Vertrauensgrenzen.
-Für signierte Tags zusätzlich vor Freigabe `git verify-tag "$TAG"` verwenden.
-
-Auf dem Pi werden Git, Bash, tar, util-linux (`flock`), Docker Engine und das Compose-v2-
-Plugin mit `up --wait` und `bind.create_host_path` benötigt. Docker installiert man
-passend zur tatsächlich vorgefundenen Distribution. Rootless Docker/userns-remap ist
-mit dem hier gewählten UID-Mapping nicht validiert. Docker-Zugriff ist erforderlich.
-
-Vor **jedem ersten Produktivstart** alle bisherigen Repeater-Prozesse, Container und
-Autostart-Dienste auf MainPC und Pi kontrolliert stoppen/deaktivieren. Auch andere
-Hosts dürfen dieselbe Identität oder dasselbe Modem nicht bedienen. Ein lokaler
-Containername kann keine exklusive Nutzung über mehrere Rechner erzwingen.
-Nur `/opt/meshcore-repeater/deploy.sh` als Deployment-Einstieg verwenden; keine
-zweite Installation und keine parallelen manuellen Compose-Starts betreiben.
-
-## 1. Git-Server 192.168.88.40
-
-Auf dem MainPC in Bash die tatsächlich freigegebenen Werte eingeben (keine Secrets):
+Auf dem eingerichteten Raspberry Pi im Git-Checkout:
 
 ```bash
-read -rp 'SSH-Benutzer auf Git-Pi: ' GIT_USER
-read -rp 'SSH-Benutzer auf Produktions-Pi: ' PI_USER
-read -rp 'Absoluter Bare-Repository-Pfad auf Git-Pi: ' GIT_REPO
-export GIT_USER PI_USER GIT_REPO
-ssh "$GIT_USER@192.168.88.40"
+cd /opt/meshcore-repeater
+docker compose up -d --build
+docker compose ps
+docker compose logs -f --tail=100
 ```
 
-Auf `.40`, nach Installation von Git und Einrichtung des SSH-Zugangs:
+Compose baut das Image aus dem aktuellen Checkout für die Architektur des lokalen
+Docker-Daemons und ersetzt den bestehenden Container. Es gibt keine Release-Archive,
+kein Deployment-Skript und keine eigene systemd-Unit. Git-Commits oder Pushes starten
+kein Deployment. Den gewünschten Git-Stand bewusst auswählen.
+
+## Einmalige Einrichtung auf dem Pi
+
+Voraussetzungen: Git, Docker Engine und Docker Compose v2 mit Unterstützung für
+`bind.create_host_path: false`. Benutzer und Repository-URL vor Ort prüfen.
+Docker muss lokal laufen; für dieses UID-Mapping wird ein normaler Docker-Daemon
+ohne User-Namespace-Remapping vorausgesetzt.
 
 ```bash
-read -rp 'Absoluter Bare-Repository-Pfad: ' GIT_REPO
-umask 077
-mkdir -p -- "$GIT_REPO"
-git init --bare "$GIT_REPO"
-git -C "$GIT_REPO" config receive.denyNonFastForwards true
-git -C "$GIT_REPO" config receive.denyDeletes true
-exit
-```
-
-Keine Deployment-Hooks installieren. Bare-Repository sichern. Auf dem MainPC:
-
-```bash
-cd /home/oliver/src/meshcore-repeater
-git status --short
-git remote -v
-# Existierendes production-Remote erst nach Prüfung der eingegebenen Werte ändern:
-git remote set-url production "$GIT_USER@192.168.88.40:$GIT_REPO"
-# Bei einem neuen Checkout ohne Remote stattdessen: git remote add production ...
-git push production HEAD
-```
-
-Neue Sprint-Dateien zuerst prüfen, gezielt committen und vollständig testen. Weder
-`config.local.toml` noch Schlüssel hinzufügen; `git add -f` hierfür niemals verwenden.
-Der Docker-Kontext verwendet eine Allowlist und enthält nur Dockerfile, Paketmetadaten,
-Lockdatei und Python-Quellen. `.gitignore` schützt zusätzlich Konfiguration, Schlüssel,
-Logs und lokale Deployment-Daten. Bereits eingecheckte Secrets werden dadurch nicht
-entfernt. Bei einem Fund melden/rotieren; keine automatische Historienumschreibung.
-
-Release auf dem MainPC:
-
-```bash
-read -rp 'Freigegebener Release-Tag, z.B. v0.3.1: ' TAG
-test -z "$(git status --porcelain)" || exit 1
-git tag -a "$TAG" -m "Freigegebenes Release $TAG"
-git push production "refs/tags/$TAG"
-```
-
-## 2. Produktions-Pi 192.168.88.245
-
-```bash
-ssh "$PI_USER@192.168.88.245"
 uname -m
 getconf LONG_BIT
-cat /etc/os-release
+docker context inspect
 docker info --format '{{.OSType}}/{{.Architecture}}'
 docker compose version
-docker compose up --help
 ```
 
-`aarch64`/`arm64` wird als `linux/arm64`, `x86_64`/`amd64` als `linux/amd64` gebaut.
-Ein 32-Bit-OS wird vom Deployment abgewiesen; dafür zuerst ein geprüftes 64-Bit-OS
-bereitstellen. Keine ARM64-Annahme allein aufgrund des Raspberry-Pi-Modells.
-Docker-Daemon muss lokal sein (`docker context inspect` prüfen).
-
-Auf `.245`:
+Das Image wurde für AMD64 und ARM64 geprüft. Die Architektur des Pis nicht anhand
+des Modellnamens annehmen; bei 32-Bit-OS zuerst ein geeignetes 64-Bit-System einrichten.
+Ein bereits vorhandener Checkout kann weiterverwendet werden. Für eine neue Installation:
 
 ```bash
-read -rp 'SSH-Benutzer auf Git-Pi: ' GIT_USER
-read -rp 'Absoluter Bare-Repository-Pfad auf Git-Pi: ' GIT_REPO
+read -rp 'Git-Repository-URL (SSH-Benutzer und Pfad prüfen): ' REPO_URL
 sudo install -d -m 0755 -o "$(id -u)" -g "$(id -g)" /opt/meshcore-repeater
-git clone -o production "$GIT_USER@192.168.88.40:$GIT_REPO" /opt/meshcore-repeater
+git clone "$REPO_URL" /opt/meshcore-repeater
 cd /opt/meshcore-repeater
-read -rp 'Freigegebener initialer Release-Tag: ' TAG
-git fetch --no-tags production "refs/tags/$TAG:refs/tags/$TAG"
-git checkout --detach "$TAG"
-sudo systemctl enable --now docker
 ```
 
-SSH-Schlüssel des Produktionsbenutzers auf `.40` möglichst nur zum Lesen berechtigen.
-Keine Git-Schlüssel in Container oder Images kopieren.
+Git-Server und SSH-Zugang sind unabhängig vom Containerbetrieb. Es werden keine
+Deploy-Hooks benötigt. Keine Git-Zugangsdaten ins Image kopieren.
 
-## 3. Bestehende Identität und externe Konfiguration
+## Externe Konfiguration und bestehende Identity
 
-Die bisherige **binäre** Identity-Datei (32 oder 64 Bytes) über einen geschützten
-administrativen Transfer bereitstellen. Kein `--init-identity` auf Produktion. Schlüssel
-nicht anzeigen, nicht als Argumentinhalt, Environment-Wert oder Log ausgeben. Eine
-geschützte Offline-Sicherung behalten. Die folgenden Befehle lesen lediglich Pfade ein:
+```text
+/opt/meshcore-repeater/                Git-Checkout mit compose.yaml und Dockerfile
+/etc/meshcore-repeater/config.local.toml
+/etc/meshcore-repeater/identity.key
+```
+
+Die bereits verwendete binäre Identity-Datei sicher auf dem Pi bereitstellen.
+Keinen neuen Schlüssel erzeugen. Folgende Einrichtung ist nur beim ersten Mal nötig
+und verweigert das Überschreiben vorhandener Zieldateien:
 
 ```bash
-read -rp 'Pfad der sicher bereitgestellten bestehenden identity.key auf diesem Pi: ' KEY_SOURCE
-read -rp 'Pfad der bereitgestellten Konfigurationskopie auf diesem Pi: ' CONFIG_SOURCE
+read -rp 'Pfad der bestehenden Identity-Datei auf dem Pi: ' KEY_SOURCE
+read -rp 'Pfad der Konfigurationskopie auf dem Pi: ' CONFIG_SOURCE
 sudo install -d -m 0700 -o 10001 -g 10001 /etc/meshcore-repeater
 sudo test ! -e /etc/meshcore-repeater/identity.key || exit 1
+sudo test ! -e /etc/meshcore-repeater/config.local.toml || exit 1
 sudo install -m 0600 -o 10001 -g 10001 -- "$KEY_SOURCE" /etc/meshcore-repeater/identity.key
 sudo install -m 0600 -o 10001 -g 10001 -- "$CONFIG_SOURCE" /etc/meshcore-repeater/config.local.toml
 sudoedit /etc/meshcore-repeater/config.local.toml
 ```
 
-Nur die Produktionskopie bearbeiten. Auf oberster TOML-Ebene genau eine der beiden
-kompatiblen Optionen verwenden:
+In der **externen Konfigurationskopie** auf oberster TOML-Ebene:
 
 ```toml
-private_key_file = "/etc/meshcore-repeater/identity.key"
-# Alternativ: identity_path = "/etc/meshcore-repeater/identity.key"
 mode = "repeater"
+private_key_file = "/etc/meshcore-repeater/identity.key"
 ```
 
-Die vorhandenen RF-/Routing-Einstellungen bewusst übernehmen; keine beispielhaften
-Frequenzen oder TX-Freigaben blind aktivieren. Die bestehende Live-RF-Validierung bleibt
-wirksam. Im vorhandenen `[[radios]]`-Block `host = "192.168.88.92"` und `port = 5055`
-prüfen. Falls `token_env` konfiguriert ist, bricht der aktuelle Produktions-Wrapper ohne
-entsprechende Variable ab. Die mitgelieferte Compose-Datei reicht keine Tokens weiter;
-bei einem authentifizierten Modem ist ein separat geprüfter Secret-Datei-Adapter noch
-nötig. Token nicht in Compose, Image oder Git eintragen.
+Die bisherige Zeile `identity_path` dabei ersetzen, nicht zusätzlich stehen lassen.
+Alternativ ist `identity_path = "/etc/meshcore-repeater/identity.key"` weiterhin gültig.
+RF-, Routing- und übrige Einstellungen aus der geprüften Konfiguration übernehmen.
+Der vorhandene Endpunkt ist `192.168.88.92:5055`; kein Host-Network-Modus erforderlich.
 
-UID/GID 10001 muss im Container lesen können; Schlüsseldatei exakt Modus 0600,
-Eigentümer 10001, reguläre Datei, kein Symlink/Hardlink. Das Elternverzeichnis ist 0700.
-Mounts sind einzeln read-only und erzeugen keine fehlenden Hostpfade. Keine Volumes.
+Bei der lokalen Prüfung war `config.local.toml` gültig, im Modus `repeater`, mit
+vollständiger freigegebener RF-Konfiguration und ohne `token_env`. Ihr Schlüsselpfad
+war noch `~/.local/share/meshcore-repeater/identity.key`; diese lokale Datei wurde
+nicht verändert. Falls später ein Modem-Token erforderlich wird, muss dessen sichere
+Bereitstellung separat eingerichtet werden: Compose reicht derzeit keine Token-
+Variablen weiter, ein fehlender konfigurierter Token verhindert den Start.
 
-## 4. Deployment und Update
+Der Prozess läuft als UID/GID 10001. Die Schlüsseldatei muss dieser UID gehören,
+Modus 0600 haben und eine reguläre Datei ohne Symlink/Hardlink sein. Das Container-
+Elternverzeichnis ist bereits passend vorbereitet. Beide Bind-Mounts sind read-only;
+fehlende Hostdateien werden nicht automatisch als Verzeichnisse angelegt. Es werden
+keine benannten Volumes verwendet. Schlüssel niemals in Git, Image oder Logs aufnehmen.
 
-Nach Freigabe und Abschalten aller anderen Repeater auf `.245`:
+## Prüfen und starten
+
+Vor dem ersten Start alle bisherigen Repeater-Prozesse, Container und Autostarts
+mit derselben Identity oder demselben Radio stoppen. Das gilt auch für den MainPC.
+Nur eine Installation betreiben. Der feste Containername verhindert mehrere gleich
+benannte Container auf demselben Docker-Daemon, aber keine Doppelbelegung über andere
+Rechner oder anders benannte Dienste.
+
+Optionale Offline-Prüfung vor einem Wechsel (öffnet keine Radioverbindung):
 
 ```bash
 cd /opt/meshcore-repeater
-read -rp 'Explizit freigegebener Release-Tag: ' TAG
-./deploy.sh "$TAG"
+docker compose config --quiet
+docker compose build
+docker compose run --rm --no-deps repeater preflight
 ```
 
-Das Skript sperrt konkurrierende Deployments in diesem Checkout, verlangt einen
-sauberen Arbeitsbaum, holt ausschließlich den angegebenen Tag und akzeptiert nur
-annotierte Tags. Es archiviert dessen Commit unter `.deploy/releases/<commit>` und
-baut dort das Image. Der Kontroll-Checkout selbst wird nicht umgeschrieben.
-Das Image wird nach Commit benannt; ein vorhandenes Image wird bei Rollback wiederverwendet.
-Python-Abhängigkeiten und Upstream-Commit sind fixiert, das Basisimage ist per
-Multiarch-Digest fixiert. Debian-Buildpakete stammen aus dem aktuellen Bookworm-Repository;
-bitidentische Neubauten sind deshalb nicht garantiert. Freigegebene Images behalten
-und bei Bedarf mit `docker image save` extern sichern; kein ungeprüftes Image-Pruning.
+Diese Prüfung läuft auch automatisch bei **jedem** Containerstart: Konfiguration,
+Modus, externer Schlüsselpfad, Key-Format/-Rechte, RF-Anforderungen und eventuell
+benötigter Token werden geprüft, bevor der Dienst eine Verbindung öffnet. Bei Fehlern
+endet er kontrolliert ohne neue Identität zu erzeugen. `unless-stopped` kann ihn dann
+wiederholt starten; zuerst die Ursache beheben.
 
-Vor dem Stoppen läuft ein kurzlebiger **Offline-Preflight** mit den tatsächlichen Mounts
-und Berechtigungen. Dieser lädt nur Konfiguration/Identität und öffnet kein Modem.
-Dann wird die alte Compose-Instanz vollständig entfernt, die neue gestartet und bis
-zu 120 Sekunden auf passiven Health-Status gewartet. Der Produktivprozess selbst darf
-nach dieser expliziten Freigabe regulär senden; der Healthcheck löst keine Sendung aus.
-Ein erfolgreicher Wechsel aktualisiert `.deploy/current` atomar.
+Nach Betriebsfreigabe:
 
-Bei einem Startfehler: erst neue Instanz entfernen, dann vorheriges Image starten.
-Scheitert das Entfernen, wird **kein** Rollback-Container gestartet. Bei fehlendem
-vorherigen Release bleibt der Dienst aus. Fehler vor dem Stoppen lassen den alten
-Dienst unangetastet. SIGKILL/Stromausfall können die Zustandsdatei hinter dem tatsächlichen
-Containerstand zurücklassen; dann zuerst `docker ps -a` und die Logs prüfen, aktive
-Instanz eindeutig stoppen/entfernen und erst danach das gewünschte Tag erneut deployen.
+```bash
+docker compose up -d --build
+```
 
-## 5. Betrieb, Logs und Rollback
+Dieser Befehl startet den regulären Repeater einschließlich seiner konfigurierten
+Funkfunktion. Er ist kein Offline-Test. Der Healthcheck selbst sendet nichts: Er liest
+einen frischen Status-Snapshot und unterscheidet Prozess-, TCP- und RF-Bereitschaft.
+`up -d` wartet nicht auf einen gesunden Dienst; anschließend `docker compose ps` und
+Logs prüfen. Optional auf Bereitschaft warten:
 
-In einer Shell auf `.245` aktive Compose-Datei auswählen:
+```bash
+docker compose up -d --build --wait --wait-timeout 120
+```
+
+Das Root-Dateisystem ist read-only. Temporäre Daten liegen auf begrenztem tmpfs.
+Capabilities sind entfernt, Privilegienerweiterung ist gesperrt. Docker-Logs sind auf
+3 Dateien à 10 MB begrenzt. Die bestehende Reconnect-Logik bleibt unverändert;
+`unhealthy` allein löst keinen Docker-Neustart aus.
+
+## Betrieb, Updates und Rückkehr zu einem früheren Stand
 
 ```bash
 cd /opt/meshcore-repeater
-read -r COMMIT < .deploy/current
-export COMPOSE_FILE="$PWD/.deploy/releases/$COMMIT/compose.yaml"
-export COMPOSE_ENV_FILES="$PWD/.deploy/releases/$COMMIT/deploy.env"
-export COMPOSE_PROJECT_NAME=meshcore-repeater
-docker compose ps
 docker compose logs -f --tail=100
-# Stoppen (restart: unless-stopped respektiert bewusstes Stoppen):
+docker compose ps
 docker compose stop
-# Wieder starten, explizite Betriebsfreigabe vorausgesetzt:
-docker compose up -d --wait --wait-timeout 120
-# Neustart derselben Version:
+docker compose up -d
 docker compose restart
-# Passive Zustandsdiagnose und Versionsdaten:
 docker compose exec repeater python -m meshcore_repeater.runtime health
 docker compose exec repeater python -m meshcore_repeater.runtime version
 ```
 
-Für ältere Compose-v2-Versionen ohne `COMPOSE_ENV_FILES` stattdessen bei jedem Aufruf
-`docker compose --env-file "$PWD/.deploy/releases/$COMMIT/deploy.env"` verwenden.
-Logs werden per `json-file` auf 3 × 10 MB begrenzt. Prozesszustand und TCP-/RF-Bereitschaft
-stehen getrennt im Health-Snapshot. Ein Snapshot älter als 15 Sekunden ist ungesund.
-Ein abgebrochener Healthcheck selbst öffnet keine Verbindung. `unhealthy` startet
-Docker nicht automatisch neu; die vorhandene Radio-Reconnect-Logik läuft weiter.
-Bei initial unerreichbarem Modem kann der Prozess beendet werden; Docker startet ihn
-mit `unless-stopped` erneut. Dauerhafte Fehler in Konfiguration/Mounts zuerst beheben.
-
-Manueller Rollback, ohne Änderung der Konfiguration oder des Keys:
+`stop` lässt den Container bewusst gestoppt; `unless-stopped` startet einen laufenden
+Dienst nach Prozessfehlern bzw. Docker-Neustart wieder. `docker compose down` entfernt
+Container und Compose-Netzwerk, aber nicht die externen Konfigurations-/Key-Dateien.
+Bei Konfigurationsänderungen an Bind-Mount-Dateien den Container neu erstellen:
 
 ```bash
-cd /opt/meshcore-repeater
-read -rp 'Früher freigegebener Release-Tag: ' TAG
-./deploy.sh "$TAG"
+docker compose up -d --force-recreate
 ```
 
-Die alte Version muss die aktuelle Konfiguration verstehen; Preflight prüft dies vor
-dem Wechsel. Das Git-Remote muss auch bei Rollback erreichbar sein (expliziter Tag-Fetch).
-Bei Git-Ausfall kann die nachweislich alte, lokal gespeicherte Compose-Datei mit ihrem
-Image manuell gestartet werden, **erst nachdem jede aktuelle Instanz gestoppt und
-entfernt wurde**. Danach Deployment-Zustand kontrolliert abgleichen.
+Für ein Update den gewünschten Git-Stand im Checkout auswählen und erneut
+`docker compose up -d --build` ausführen. Für eine Rückkehr genauso den früheren
+Git-Stand auswählen und neu bauen. Konfiguration und Identity bleiben erhalten;
+der gewählte Stand muss sie weiterhin verstehen. Ein automatischer Rollback findet
+nicht statt. Die optionale Offline-Prüfung vor dem Wechsel schützt vor erkennbaren
+Konfigurations- und Mountfehlern, solange die alte Instanz noch läuft.
 
-## 6. Lokale Prüfung ohne Hardware
+Die Versionsdiagnose zeigt die Paketversion. Commit/Release bleiben beim einfachen
+Compose-Build `unknown`; es werden keine Git-Daten oder Secrets in den Build-Kontext
+kopiert. Den ausgecheckten Stand mit `git rev-parse HEAD` prüfen. Basisimage-Digest
+und Python-Abhängigkeiten sind fixiert; Debian-Buildpakete können sich ändern,
+bitidentische Neubauten sind daher nicht garantiert.
+
+## Umstieg vom bisherigen Archiv-Deployment
+
+Die bestehenden externen Dateien unverändert weiterverwenden. Alte Shell-Overrides
+entfernen, damit Compose die Datei im Checkout verwendet:
+
+```bash
+unset COMPOSE_FILE COMPOSE_ENV_FILES COMPOSE_PROJECT_NAME REPEATER_IMAGE
+cd /opt/meshcore-repeater
+docker compose config --quiet
+```
+
+Alte und neue Compose-Datei verwenden denselben Projektnamen und Container.
+Vor dem Umstieg optional bauen und offline prüfen, dann die bisherige Instanz mit
+`docker compose down` entfernen und `docker compose up -d --build` ausführen.
+Alte `.deploy`-Verzeichnisse werden nicht mehr verwendet und nicht automatisch gelöscht.
+Keine zweite Instanz parallel starten.
+
+## Lokale Tests ohne Funkhardware
 
 ```bash
 .venv/bin/python -m pytest -q
-.venv/bin/python -m pytest -q .research/openhop_core/tests
-bash -n deploy.sh
-REPEATER_IMAGE=meshcore-repeater:test docker compose config --quiet
-docker build -t meshcore-repeater:test .
-python3 tests/container_smoke.py meshcore-repeater:test
-# Nur passive Metadaten; kein Produktionsstart auf dem MainPC:
-docker run --rm --network none --read-only meshcore-repeater:test version
-# Muss ohne Mounts kontrolliert mit Exit-Code 1 scheitern:
-docker run --rm --network none --read-only meshcore-repeater:test preflight
+docker compose config --quiet
+docker compose build
+python3 tests/container_smoke.py meshcore-repeater:local
 ```
 
-ARM64 wird entweder auf dem verifizierten ARM64-Pi nativ gebaut oder lokal mit bereits
-eingerichteter Buildx/QEMU-Unterstützung (`docker buildx inspect --bootstrap` prüfen):
-
-```bash
-docker buildx build --platform linux/arm64 --load -t meshcore-repeater:arm64-check .
-```
-
-Keine Emulation oder Hardware-Unterstützung als gegeben voraussetzen. Container-Tests
-mit Dummy-Identitäten dürfen ausschließlich `--network none` verwenden. Echte
-Modemunterbrechungen und Wiederanlauf auf dem Ziel-Pi bleiben ein separat freizugebender
-Abnahmetest. Reconnect und Funklogik werden lokal mit simulierten TCP-Endpunkten getestet.
+Der Container-Smoke-Test verwendet ausschließlich temporäre Dummy-Dateien und
+`--network none`. Nicht den Produktivdienst auf dem MainPC starten.
