@@ -20,17 +20,52 @@ def metadata():
                 release=os.environ.get('RELEASE_TAG', 'unknown'))
 
 
+class ProductionError(ValueError):
+    """Only fixed, secret-free diagnostic text may be supplied here."""
+
+
+def _checked(stage, operation, *args):
+    try:
+        return operation(*args)
+    except FileNotFoundError:
+        raise ProductionError(f'{stage}: file or parent directory missing; check bind mounts.') from None
+    except PermissionError:
+        raise ProductionError(f'{stage}: permission denied; container UID/GID 10001 must be able to read it.') from None
+    except IsADirectoryError:
+        raise ProductionError(f'{stage}: expected a regular file, got a directory; check bind mounts.') from None
+    except OSError:
+        raise ProductionError(f'{stage}: cannot read file; check bind mounts and file type.') from None
+    except ValueError as error:
+        # Allowlist our own identity errors; never echo parser or crypto errors.
+        key_hints = {
+            'Identity directory must be owned by this user with mode 0700':
+                'key_directory_permissions: parent must belong to UID 10001 with mode 0700.',
+            'Identity must be a private, owned regular file with mode 0600':
+                'key_permissions: key must belong to UID 10001, mode 0600, regular file, one hard link.',
+            'Identity path must not contain symlinks':
+                'key_symlink: identity path must not contain symlinks.',
+            'Invalid identity key length':
+                'key_length: expected existing binary identity of 32 or 64 bytes; do not generate a replacement.',
+            'Invalid identity key': 'key_invalid: existing identity could not be decoded.',
+            'Identity has a reserved routing prefix': 'key_prefix: identity has a reserved routing prefix.',
+        }
+        if stage == 'identity' and str(error) in key_hints:
+            raise ProductionError(key_hints[str(error)]) from None
+        raise ProductionError(f'{stage}: invalid configuration or data; contents suppressed.') from None
+
+
 def preflight():
-    config = load_config(CONFIG)
+    config = _checked('configuration', load_config, CONFIG)
     if config.identity_path != KEY:
-        raise ValueError('Production identity path must be /etc/meshcore-repeater/identity.key')
+        raise ProductionError('identity_path: set private_key_file OR identity_path to '
+                              '/etc/meshcore-repeater/identity.key in the mounted configuration.')
     if config.mode != 'repeater':
-        raise ValueError('Production requires mode=repeater')
-    config.require_live_rf()
-    load_identity(KEY)
+        raise ProductionError('mode: production requires mode="repeater".')
+    _checked('rf_configuration', config.require_live_rf)
+    _checked('identity', load_identity, KEY)
     for radio in config.radios:
         if radio.token_env and not os.environ.get(radio.token_env):
-            raise ValueError('Required radio credential is missing')
+            raise ProductionError('radio_token: required credential is missing from the container environment.')
     return config
 
 
@@ -60,21 +95,28 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('action', choices=['start', 'preflight', 'health', 'version'])
     args = parser.parse_args()
+    stage = args.action
     try:
         if args.action == 'health':
             raise SystemExit(health())
         if args.action == 'version':
             print(json.dumps(metadata()))
             return
+        stage = 'preflight'
         config = preflight()
         print(json.dumps(dict(event='production_preflight_ok', **metadata())), flush=True)
         if args.action == 'start':
+            stage = 'runtime'
             import asyncio
             from .cli import _main
             asyncio.run(_main(config, enable_rf_tx=True))
+    except ProductionError as error:
+        parser.exit(1, f'Production preflight failed: {error}\n')
     except (OSError, ValueError, RuntimeError, KeyError):
         # Do not echo configuration parser errors or untrusted credential content.
-        parser.exit(1, 'Production validation/runtime failure; check mounts, permissions, configuration and radio state.\n')
+        parser.exit(1, f'Production {stage} failed; details suppressed. '
+                    'For runtime failures inspect preceding rf_state events; '
+                    'for health failures check the process and status tmpfs.\n')
 
 
 if __name__ == '__main__':

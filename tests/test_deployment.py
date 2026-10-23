@@ -91,3 +91,42 @@ def test_health_is_passive_and_distinguishes_disconnect(tmp_path, monkeypatch, c
     state['timestamp'] = 0
     runtime.STATUS.write_text(json.dumps(state))
     assert runtime.health() == 1
+
+
+@pytest.mark.parametrize('stage,error,expected', [
+    ('configuration', FileNotFoundError('secret'), 'configuration: file or parent directory missing'),
+    ('configuration', PermissionError('secret'), 'configuration: permission denied'),
+    ('configuration', IsADirectoryError('secret'), 'configuration: expected a regular file'),
+    ('configuration', ValueError('secret'), 'configuration: invalid configuration'),
+    ('rf_configuration', ValueError('secret'), 'rf_configuration: invalid configuration'),
+    ('identity', OSError('secret'), 'identity: cannot read file'),
+    ('identity', ValueError('Invalid identity key length'), 'key_length:'),
+    ('identity', ValueError('Identity must be a private, owned regular file with mode 0600'), 'key_permissions:'),
+    ('identity', ValueError('Identity directory must be owned by this user with mode 0700'), 'key_directory_permissions:'),
+    ('identity', ValueError('secret'), 'identity: invalid configuration'),
+])
+def test_production_diagnostic_allowlist(stage, error, expected):
+    def fail():
+        raise error
+    with pytest.raises(runtime.ProductionError) as result:
+        runtime._checked(stage, fail)
+    assert expected in str(result.value)
+    assert 'secret' not in str(result.value)
+
+
+def test_old_identity_path_diagnosed_before_key_or_radio_access(tmp_path, monkeypatch, capsys):
+    config = tmp_path / 'config.toml'
+    config.write_text('mode="repeater"\nidentity_path="~/old/identity.key"\n'
+                      '[[radios]]\nid="test"\nhost="localhost"\n')
+    monkeypatch.setattr(runtime, 'CONFIG', str(config))
+    monkeypatch.setattr(sys, 'argv', ['runtime', 'start'])
+    def forbidden(*args):
+        pytest.fail('Must fail before trying to load the identity')
+    monkeypatch.setattr(runtime, 'load_identity', forbidden)
+    with pytest.raises(SystemExit) as result:
+        runtime.main()
+    assert result.value.code == 1
+    message = capsys.readouterr().err
+    assert 'identity_path:' in message
+    assert '/etc/meshcore-repeater/identity.key' in message
+    assert '~/old' not in message

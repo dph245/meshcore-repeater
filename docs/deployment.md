@@ -135,6 +135,33 @@ Capabilities sind entfernt, Privilegienerweiterung ist gesperrt. Docker-Logs sin
 3 Dateien à 10 MB begrenzt. Die bestehende Reconnect-Logik bleibt unverändert;
 `unhealthy` allein löst keinen Docker-Neustart aus.
 
+## Startfehler eingrenzen
+
+Bei einer Neustartschleife zuerst die Offline-Prüfung aufrufen; sie öffnet keine
+Radioverbindung und startet keine zweite Repeater-Instanz:
+
+```bash
+docker compose run --rm --no-deps repeater preflight
+```
+
+Die Diagnose nennt die fehlgeschlagene Stufe ohne Konfigurationswerte oder
+Schlüsselmaterial auszugeben:
+
+- `identity_path`: In der externen Konfigurationskopie genau eine Option
+  `private_key_file` oder `identity_path` auf `/etc/meshcore-repeater/identity.key`
+  setzen. Ein Pfad unter `~/.local/share` verweist im Container nicht auf den Host-Key.
+- `configuration`: Bind-Mount, Leserechte, TOML-Syntax und erlaubte Optionen prüfen.
+- `key_permissions` / `key_directory_permissions`: UID 10001, Schlüsselmodus 0600
+  bzw. Elternverzeichnis 0700 prüfen; keine Rechteprüfungen abschalten.
+- `key_length` / `key_invalid`: Bestehende binäre Identity prüfen, nicht neu erzeugen.
+- `rf_configuration` / `radio_token`: RF-Freigaben bzw. benötigte Zugangsdaten fehlen.
+- Nach `production_preflight_ok` gefolgt von `runtime failed`: vorangehende
+  `rf_state`-Meldungen auf Verbindungs-/Firmware-/RF-Startfehler prüfen.
+
+Ältere Images geben nur `Production validation/runtime failure` aus. Nach Übernahme
+der Diagnoseänderung mit `docker compose build` neu bauen und die Offline-Prüfung
+wiederholen. Den Dienst erst nach Klärung des Fehlers neu erstellen.
+
 ## Betrieb, Updates und Rückkehr zu einem früheren Stand
 
 ```bash
