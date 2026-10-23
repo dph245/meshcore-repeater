@@ -9,17 +9,20 @@ import sys
 import tempfile
 import warnings
 
-from openhop_core.protocol import LocalIdentity
 
-from .identity import _directory
-
-
-def validate_key(key):
-    """Accept canonical firmware-expanded keys, never seeds or seed || public."""
+def validate_structure(key):
+    """Check expanded-key length and clamping bits without cryptographic derivation."""
     if len(key) != 64:
         raise ValueError("Expected a 64-byte expanded key")
     if key[0] & 7 or key[31] & 0xC0 != 0x40:
         raise ValueError("Invalid expanded Ed25519 scalar")
+
+
+def validate_key(key):
+    """Optional cryptographic check; only show-public needs installed libraries."""
+    from openhop_core.protocol import LocalIdentity
+
+    validate_structure(key)
     identity = LocalIdentity(key)
     if identity.get_public_key()[0] in (0, 255):
         raise ValueError("Reserved MeshCore routing prefix")
@@ -31,13 +34,25 @@ def decode_hex(text):
     if re.fullmatch(r"[0-9a-fA-F]{128}", text) is None:
         raise ValueError("Expected exactly 128 hexadecimal characters")
     key = bytes.fromhex(text)
-    validate_key(key)
+    validate_structure(key)
     return key
+
+
+def _directory(path):
+    """Check private storage using only the standard library; never create it."""
+    for component in (path, *path.parents):
+        if component.is_symlink():
+            raise ValueError("Identity path must not contain symlinks")
+    info = path.stat()
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
+            or stat.S_IMODE(info.st_mode) != 0o700):
+        raise ValueError("Identity directory must be owned with mode 0700")
+    return path
 
 
 def read_private(path, limit):
     path = Path(path).expanduser().absolute()
-    _directory(path.parent, create=False)
+    _directory(path.parent)
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as stream:
         info = os.fstat(stream.fileno())
@@ -52,7 +67,7 @@ def read_private(path, limit):
 
 def write_private(path, data):
     path = Path(path).expanduser().absolute()
-    directory = _directory(path.parent, create=False)
+    directory = _directory(path.parent)
     fd, temporary = tempfile.mkstemp(prefix=".identity-", dir=directory)
     try:
         with os.fdopen(fd, "wb") as stream:
@@ -95,12 +110,17 @@ def main(argv=None):
             key = decode_hex(text)
         else:
             key = read_private(args.input, 64)
-        identity = validate_key(key)
+        validate_structure(key)
         if args.command == "import":
             write_private(args.output, key)
         elif args.command == "export":
             write_private(args.output, (key.hex() + "\n").encode("ascii"))
-        print(identity.get_public_key().hex())
+        else:
+            print(validate_key(key).get_public_key().hex())
+    except ImportError:
+        print("Public-key derivation requires the crypto libraries in the Docker image. "
+              "Import/export work without them; see docs/identity.md.", file=sys.stderr)
+        raise SystemExit(1) from None
     except (Exception, KeyboardInterrupt):
         # Do not interpolate exception messages, input contents or paths.
         print("Identity operation failed: check key format, file ownership/modes "

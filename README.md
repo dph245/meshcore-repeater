@@ -269,8 +269,9 @@ Ursache, Logfelder, rekonstruierte Loopsequenzen und Regressionen:
 
 Für jede Instanz einen eigenen Checkout und eine `.env` nach `.env.example` verwenden.
 Die [Compose-Anleitung](docs/deployment.md) enthält Beispiele für `ost` und `west`.
-[Identity-Import/Export](docs/identity.md) erklärt die drei Offline-Kommandos
-`meshcore-identity import`, `export` und `show-public`.
+[Identity-Import/Export](docs/identity.md) funktioniert direkt mit
+`python3 tools/identity.py import` bzw. `export`, ohne Installation auf dem Host.
+Die optionale Public-Key-Prüfung läuft separat im vorhandenen Docker-Image.
 
 Auf dem eingerichteten Raspberry Pi im Projektverzeichnis:
 

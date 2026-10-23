@@ -29,7 +29,7 @@ def test_official_vector_and_roundtrip(tmp_path, capsys):
     cli.main(['show-public', '--input', str(again)])
     assert binary.read_bytes() == again.read_bytes() == KEY
     assert exported.read_text() == KEY.hex() + '\n'
-    assert capsys.readouterr().out.splitlines() == [PUBLIC] * 4
+    assert capsys.readouterr().out.splitlines() == [PUBLIC]
     assert load_identity(binary).get_public_key().hex() == PUBLIC
     for path in (binary, exported, again):
         assert path.stat().st_mode & 0o777 == 0o600
@@ -107,7 +107,7 @@ def test_no_overwrite(tmp_path, symlink):
 def test_hidden_prompt(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(getpass, 'getpass', lambda prompt: KEY.hex())
     cli.main(['import', '--output', str(tmp_path / 'identity.key')])
-    assert capsys.readouterr().out.strip() == PUBLIC
+    assert capsys.readouterr().out == ""
 
 
 def test_refuse_echo_fallback(tmp_path, monkeypatch):
@@ -159,3 +159,63 @@ def test_reserved_prefix():
             break
     else:
         pytest.fail('No reserved-prefix fixture found')
+
+
+def system_cli(*args, cwd=None):
+    # The system interpreter with all site-packages and PYTHONPATH disabled.
+    # This also proves the launcher does not rely on an installed project.
+    import shutil
+    python = shutil.which('python3', path='/usr/bin:/bin')
+    assert python is not None
+    tool = Path(__file__).resolve().parents[1] / 'tools/identity.py'
+    return subprocess.run([python, '-I', '-S', str(tool), *map(str, args)],
+                          cwd=cwd, capture_output=True, text=True, timeout=10)
+
+
+def test_system_python_roundtrip(tmp_path):
+    source, binary, exported, again = [tmp_path / name for name in
+                                      ('source.hex', 'identity.key', 'identity.hex', 'again.key')]
+    cli.write_private(source, (KEY.hex().upper() + '\n').encode('ascii'))
+    for args in [
+        ('import', '--input', source, '--output', binary),
+        ('export', '--input', binary, '--output', exported),
+        ('import', '--input', exported, '--output', again),
+    ]:
+        result = system_cli(*args, cwd=tmp_path)
+        assert result.returncode == 0, result.stderr
+        assert result.stdout == result.stderr == ''
+    assert binary.read_bytes() == again.read_bytes() == KEY
+    assert exported.read_bytes() == (KEY.hex() + '\n').encode('ascii')
+    for path in (binary, exported, again):
+        assert path.stat().st_mode & 0o777 == 0o600
+    result = system_cli('import', '--input', source, '--output', binary)
+    assert result.returncode == 1
+    assert binary.read_bytes() == KEY
+    assert KEY.hex() not in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize('kind', ['invalid_hex', 'invalid_scalar', 'permissions', 'directory_mode'])
+def test_system_python_rejects_input(tmp_path, kind):
+    source, output = tmp_path / 'source.hex', tmp_path / 'identity.key'
+    cli.write_private(source, KEY.hex().encode('ascii'))
+    if kind == 'invalid_hex':
+        source.write_bytes(b'not-private-hex')
+    elif kind == 'invalid_scalar':
+        source.write_bytes(b'00' * 64)
+    elif kind == 'permissions':
+        source.chmod(0o644)
+    else:
+        tmp_path.chmod(0o755)
+    result = system_cli('import', '--input', source, '--output', output)
+    assert result.returncode == 1 and not output.exists()
+    assert result.stdout == ''
+    assert source.read_text() not in result.stderr
+
+
+def test_system_python_public_requires_crypto(tmp_path):
+    binary = tmp_path / 'identity.key'
+    cli.write_private(binary, KEY)
+    result = system_cli('show-public', '--input', binary)
+    assert result.returncode == 1 and result.stdout == ''
+    assert 'Docker image' in result.stderr
+    assert KEY.hex() not in result.stderr
