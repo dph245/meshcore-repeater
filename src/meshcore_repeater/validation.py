@@ -50,8 +50,9 @@ def validate_policy(packet, *, self_public_key=None):
         if not (packet.get_route_type() == 2 and packet.get_path_hash_count() == 0
                 and payload[0] == 0x92 and len(payload) in (14, 38)):
             raise ValidationError("control_zero_hop_only")
-    if packet.is_route_direct() and kind == PAYLOAD_TYPE_ACK and len(payload) != 4:
-        raise ValidationError("direct_ack_noncanonical_size")
+    # ACKs require at least the four-byte CRC (checked above). MeshCore also
+    # emits six-byte DM ACKs and preserves the complete payload on relay.
+    # Do not truncate extension bytes or impose an exact-four-byte TX gate.
     if kind == PAYLOAD_TYPE_TRACE:
         # TRACE path holds one-byte SNR entries, NOT multi-byte node hashes.
         if packet.get_path_hash_size() != 1:

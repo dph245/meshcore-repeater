@@ -56,7 +56,7 @@ def test_payload_size_matrix(kind, minimum, boundary, route):
     size = {"below": minimum - 1, "minimum": minimum, "maximum": 184, "over": 185}[boundary]
     pkt = packet(route, payload=b"x" * size)
     pkt.header = (kind << 2) | route
-    permitted = minimum <= size <= 184 and not (kind == 3 and route == 2 and size != 4)
+    permitted = minimum <= size <= 184
     if permitted:
         assert validate_packet(pkt) == pkt.write_to()
     else:

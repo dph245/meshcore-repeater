@@ -7,7 +7,9 @@ from contextvars import ContextVar
 
 from openhop_core.node.dispatcher import Dispatcher
 from openhop_core.protocol.packet_utils import calculate_lora_airtime_ms, PathUtils
-from openhop_core.protocol.constants import PATH_HASH_COUNT_MASK, PAYLOAD_TYPE_TRACE
+from openhop_core.protocol.constants import (
+    PATH_HASH_COUNT_MASK, PAYLOAD_TYPE_TRACE, PAYLOAD_TYPE_ACK, ROUTE_TYPE_DIRECT,
+)
 from .diagnostics import RoutingTrace, routing_trace, DiagnosticPacketFilter, now
 
 from .observer import record
@@ -276,6 +278,16 @@ class ManagedDispatcher(Dispatcher):
                 trace.decision, trace.reason = "policy_blocked", "self_in_path"
             return True
         return False
+
+    def _build_direct_forward(self, pkt, self_key):
+        forward = super()._build_direct_forward(pkt, self_key)
+        if forward is not None and pkt.get_payload_type() == PAYLOAD_TYPE_ACK:
+            # Mesh::routeDirectRecvAcks -> createAck(payload, payload_len):
+            # retain ALL ACK bytes, but rebuild as ordinary DIRECT (also when
+            # ingress was TRANSPORT_DIRECT). Only the independent copy changes.
+            forward.header = (PAYLOAD_TYPE_ACK << 2) | ROUTE_TYPE_DIRECT
+            forward.transport_codes = [0, 0]
+        return forward
 
     def _build_client_repeat_forward(self, pkt):
         try:
