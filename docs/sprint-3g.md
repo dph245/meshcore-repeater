@@ -187,3 +187,32 @@ Modemunterstützung. Bestehende RX-/TX-Tests bleiben Teil der Gesamtsuite.
 Validierung: Gesamtsuite mit 846 bestandenen Tests, anschließend der zusätzliche
 Loopback-TX-Test bei Broker-Ausfall und aktiver Noise-Diagnose. Außerdem wurden
 RX- und Noise-Payloads direkt mit dem unveränderten lokalen OnAir-Decoder geprüft.
+
+## Nachbesserung: Paketidentifikation für OnAir
+
+MQTT-RX enthält jetzt zusätzlich `hash = meshcore_id[:16].upper()`.
+Der bereits für das RX-Diagnoseereignis berechnete Hash wird an die begrenzte
+Publisher-Queue weitergereicht; keine zweite Paketprüfung oder Hashberechnung.
+Unlesbare Pakete bleiben beobachtbar, ohne erfundenen Hash.
+
+OnAir (`onair_mqtt.py`, `build_packet`) verwendet ausschließlich `hash` als
+`group_id`; ohne dieses Feld erhält jeder Empfang eine eigene UUID. Die bisherigen
+Observer (`MeshCore-Gessaman/src/helpers/MQTTMessageBuilder.cpp` und
+`MQTTPayloadBuilder.cpp`) senden `Packet::calculatePacketHash` als 16 Hexzeichen.
+MeshCore `MAX_HASH_SIZE` ist 8 Byte; OpenHop liefert denselben SHA-256 vollständig,
+daher ist für MQTT der 8-Byte-Präfix nötig, nicht die volle `meshcore_id`.
+
+Algorithmus: SHA-256 über das Payload-Typ-Byte und die Payload, erste 8 Bytes.
+Routingmodus, Transportcodes, Routingpfad und Empfangs-/Observer-Metadaten gehen
+nicht ein. Die bestehende Firmware-Ausnahme für TRACE bleibt erhalten: Hier wird
+zusätzlich `path_len` als uint16 little-endian vor der Payload gehasht. TRACE mit
+veränderter Pfadlänge hat daher absichtlich eine andere Identität.
+
+Verifikation mit drei real archivierten Empfängen: zwei Observer, zwei Raw-Pfade,
+ein Hash `E03C23FA46EBADC9`. Der unveränderte OnAir-Empfänger `on_message` gruppiert
+die ergänzten Nachrichten gemeinsam mit Wiederholungszählern 1, 2, 3.
+[Fixture und Herkunft](../tests/fixtures/observer_hash_receptions.md).
+Regressionstests prüfen zusätzlich alle Routingmodi und Pfadbreiten, veränderte
+Payload, TRACE, ungültige Pakete, Wiederverwendung der Berechnung und Übertragung
+mit dem echten Paho-Client an einen lokalen Testbroker. Routing, Funkbetrieb und
+Docker-Deployment wurden für diese Nachbesserung nicht geändert.
