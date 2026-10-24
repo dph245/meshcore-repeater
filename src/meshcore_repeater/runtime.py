@@ -8,6 +8,7 @@ import time
 from importlib.metadata import version
 
 from .config import load_config
+from .config_errors import ConfigurationError
 from .identity import load_identity
 
 CONFIG = '/etc/meshcore-repeater/config.local.toml'
@@ -36,7 +37,9 @@ def _checked(stage, operation, *args):
         raise ProductionError(f'{stage}: expected a regular file, got a directory; check bind mounts.') from None
     except OSError:
         raise ProductionError(f'{stage}: cannot read file; check bind mounts and file type.') from None
-    except ValueError as error:
+    except ConfigurationError as error:
+        raise ProductionError(f'{stage}: {error}') from None
+    except (TypeError, ValueError) as error:
         # Allowlist our own identity errors; never echo parser or crypto errors.
         key_hints = {
             'Identity directory must be owned by this user with mode 0700':

@@ -1,4 +1,5 @@
 """Local zero-hop services; Core owns parsing, building, signing and TX admission."""
+from .config_errors import ConfigurationError
 import asyncio
 from dataclasses import dataclass
 import math
@@ -26,22 +27,22 @@ class RepeaterConfig:
 
     def __post_init__(self):
         if type(self.public_info) is not bool:
-            raise ValueError("repeater.public_info must be boolean")
+            raise ConfigurationError("repeater.public_info must be boolean")
         if (not isinstance(self.owner_info, str) or len(self.owner_info.encode('utf-8')) > 119
                 or any((ord(c) < 32 and c != '\n') or ord(c) == 127 for c in self.owner_info)):
-            raise ValueError("Invalid public owner_info (maximum 119 UTF-8 bytes)")
+            raise ConfigurationError("Invalid public owner_info (maximum 119 UTF-8 bytes)")
         if type(self.discoverable) is not bool:
-            raise ValueError("repeater.discoverable must be boolean")
+            raise ConfigurationError("repeater.discoverable must be boolean")
         if type(self.discovery_modified_at) is not int or not 0 <= self.discovery_modified_at <= 0xffffffff:
-            raise ValueError("repeater.discovery_modified_at must be uint32")
+            raise ConfigurationError("repeater.discovery_modified_at must be uint32")
         if (type(self.advert_interval) not in (int, float) or not math.isfinite(self.advert_interval)
                 or not (self.advert_interval == 0 or 120 <= self.advert_interval <= 86400)):
-            raise ValueError("repeater.advert_interval must be 0 or 120..86400 seconds")
+            raise ConfigurationError("repeater.advert_interval must be 0 or 120..86400 seconds")
         if (self.latitude is None) != (self.longitude is None):
-            raise ValueError("Both repeater coordinates are required")
+            raise ConfigurationError("Both repeater coordinates are required")
         for value, limit in ((self.latitude, 90), (self.longitude, 180)):
             if value is not None and (type(value) not in (int, float) or not math.isfinite(value) or abs(value) > limit):
-                raise ValueError("Invalid repeater position")
+                raise ConfigurationError("Invalid repeater position")
         if self.name is not None:
             self.validate_name(self.name)
 
@@ -49,7 +50,7 @@ class RepeaterConfig:
         limit = 23 if self.latitude is not None else 31
         if (not isinstance(name, str) or not name.strip() or len(name.encode('utf-8')) > limit
                 or any(c in '[]\\:,?*' or ord(c) < 32 or ord(c) == 127 for c in name)):
-            raise ValueError(f"Invalid repeater display name (maximum {limit} UTF-8 bytes)")
+            raise ConfigurationError(f"Invalid repeater display name (maximum {limit} UTF-8 bytes)")
 
 
 class LocalServices:

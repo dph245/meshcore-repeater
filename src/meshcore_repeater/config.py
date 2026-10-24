@@ -1,9 +1,10 @@
 """Strict TOML configuration; credentials come only from the environment."""
-from dataclasses import dataclass, field
+from dataclasses import MISSING, dataclass, field
 import math
 from pathlib import Path
 import tomllib
 
+from .config_errors import ConfigurationError
 from .mqtt import MQTTConfig
 from .noise import NoiseConfig
 from .local_services import RepeaterConfig
@@ -44,50 +45,74 @@ class Config:
 
     def __post_init__(self):
         if not isinstance(self.mqtt, MQTTConfig) or not isinstance(self.noise_floor, NoiseConfig):
-            raise ValueError("Invalid observer configuration")
+            raise ConfigurationError("Invalid observer configuration")
         if not isinstance(self.repeater, RepeaterConfig):
-            raise ValueError("repeater must be a RepeaterConfig")
+            raise ConfigurationError("repeater must be a RepeaterConfig")
         if self.repeater.public_info or self.repeater.discoverable or self.repeater.advert_interval or self.repeater.name is not None:
             self.repeater.validate_name(self.repeater.name if self.repeater.name is not None else self.name)
         if self.regions is not None and not isinstance(self.regions, RegionsConfig):
-            raise ValueError("regions must be a RegionsConfig")
+            raise ConfigurationError("regions must be a RegionsConfig")
         if not isinstance(self.routing_policy, RoutingPolicyConfig):
-            raise ValueError("routing_policy must be a RoutingPolicyConfig")
+            raise ConfigurationError("routing_policy must be a RoutingPolicyConfig")
         if self.radio is not None:
             if not isinstance(self.radio, RFConfig):
-                raise ValueError("radio must be an RFConfig")
+                raise ConfigurationError("radio must be an RFConfig")
             # One RF source for both the modem and upstream airtime accounting.
             for name in ("spreading_factor", "coding_rate", "preamble_length"):
                 object.__setattr__(self, name, getattr(self.radio, name))
             object.__setattr__(self, "bandwidth", self.radio.bandwidth_hz)
         if self.mode not in ("observe", "simulate", "repeater"):
-            raise ValueError("Invalid operating mode")
+            raise ConfigurationError("mode: expected observe, simulate or repeater")
         if len(self.radios) != 1:
-            raise ValueError("Sprint 2 requires exactly one radio")
-        if not _text(self.name) or len(self.name.encode()) > 32 or not _text(self.identity_path):
-            raise ValueError("Invalid repeater name or identity path")
-        for value, low, high in ((self.spreading_factor, 5, 12),
-                                 (self.bandwidth, 7800, 500000),
-                                 (self.coding_rate, 5, 8), (self.preamble_length, 4, 65535)):
+            raise ConfigurationError("radios: requires exactly one radio")
+        if not _text(self.name) or len(self.name.encode()) > 32:
+            raise ConfigurationError("name: required non-empty text, at most 32 UTF-8 bytes, without control characters")
+        if not _text(self.identity_path):
+            raise ConfigurationError("identity_path/private_key_file: required non-empty text without control characters")
+        for name, low, high in (("spreading_factor", 5, 12), ("bandwidth", 7800, 500000),
+                                ("coding_rate", 5, 8), ("preamble_length", 4, 65535)):
+            value = getattr(self, name)
             if type(value) is not int or not low <= value <= high:
-                raise ValueError("Invalid airtime profile")
+                raise ConfigurationError(f"{name}: expected integer {low}..{high}")
         if (type(self.rx_delay_base) not in (int, float)
                 or not math.isfinite(self.rx_delay_base) or not 0 <= self.rx_delay_base <= 20):
-            raise ValueError("Invalid rx_delay_base")
+            raise ConfigurationError("rx_delay_base: expected number 0..20")
         if (type(self.airtime_budget_factor) not in (int, float)
                 or not math.isfinite(self.airtime_budget_factor)
                 or not 1 <= self.airtime_budget_factor <= 9999):
-            raise ValueError("Invalid airtime_budget_factor")
+            raise ConfigurationError("airtime_budget_factor: expected number 1..9999")
 
     def require_live_rf(self):
         if self.radio is None:
-            raise ValueError("repeater requires a complete explicit [radio] configuration")
+            raise ConfigurationError("radio: repeater requires a complete explicit [radio] configuration")
         self.radio.require_live()
 
 
-def _keys(data, allowed):
-    if not isinstance(data, dict) or set(data) - set(allowed):
-        raise ValueError("Invalid table or unknown configuration option")
+def _keys(data, allowed, section="top-level"):
+    if not isinstance(data, dict):
+        raise ConfigurationError(f"{section}: expected a TOML table")
+    if set(data) - set(allowed):
+        if "private_key_file" in data and section != "top-level":
+            raise ConfigurationError("private_key_file: must be on the top-level TOML; "
+                                     "move it before any [section] or [[radios]]")
+        if "identity_path" in data and section != "top-level":
+            raise ConfigurationError("identity_path: must be on the top-level TOML; "
+                                     "move it before any [section] or [[radios]]")
+        # Unknown keys can themselves contain credentials. Show only the known section.
+        raise ConfigurationError(f"{section}: unknown configuration option")
+
+
+def _construct(cls, data, section):
+    _keys(data, cls.__dataclass_fields__, section)
+    for name, option in cls.__dataclass_fields__.items():
+        if option.default is MISSING and option.default_factory is MISSING and name not in data:
+            raise ConfigurationError(f"{section}.{name}: missing required field (Incomplete configuration)")
+    try:
+        return cls(**data)
+    except ConfigurationError as error:
+        raise ConfigurationError(f"{section}: {error}") from None
+    except (TypeError, ValueError, OverflowError):
+        raise ConfigurationError(f"{section}: invalid value or type") from None
 
 
 def _text(value):
@@ -97,68 +122,70 @@ def _text(value):
 
 
 def _seconds(value):
-    return type(value) in (int, float) and math.isfinite(value) and 0.05 <= value <= 300
+    return type(value) in (int, float) and 0.05 <= value <= 300 and math.isfinite(value)
 
 
 def load_config(path: str | Path) -> Config:
-    with open(path, "rb") as stream:
-        data = tomllib.load(stream)
+    try:
+        with open(path, "rb") as stream:
+            data = tomllib.load(stream)
+    except tomllib.TOMLDecodeError:
+        # Parser text can quote arbitrary keys and values, including credentials.
+        raise ConfigurationError("TOML: invalid syntax (check quoting, values and duplicate keys/tables)") from None
+    except UnicodeError:
+        raise ConfigurationError("TOML: expected UTF-8 text") from None
     if "private_key_file" in data:
         if "identity_path" in data:
-            raise ValueError("Use only one of private_key_file and identity_path")
+            raise ConfigurationError("Use only one of private_key_file and identity_path")
         data["identity_path"] = data.pop("private_key_file")
     _keys(data, Config.__dataclass_fields__)
     for section, cls in (("mqtt", MQTTConfig), ("noise_floor", NoiseConfig)):
         if section in data:
-            _keys(data[section], cls.__dataclass_fields__)
-            data[section] = cls(**data[section])
+            data[section] = _construct(cls, data[section], section)
     if "radio" in data:
         if set(data) & {"spreading_factor", "bandwidth", "coding_rate", "preamble_length"}:
-            raise ValueError("Do not mix [radio] with legacy airtime options")
-        _keys(data["radio"], RFConfig.__dataclass_fields__)
-        try:
-            data["radio"] = RFConfig(**data["radio"])
-        except TypeError as error:
-            raise ValueError("Incomplete [radio] configuration: " + str(error)) from None
-    if "routing_policy" in data:
-        _keys(data["routing_policy"], RoutingPolicyConfig.__dataclass_fields__)
-        data["routing_policy"] = RoutingPolicyConfig(**data["routing_policy"])
-    if "repeater" in data:
-        _keys(data["repeater"], RepeaterConfig.__dataclass_fields__)
-        data["repeater"] = RepeaterConfig(**data["repeater"])
+            raise ConfigurationError("Do not mix [radio] with legacy airtime options")
+        data["radio"] = _construct(RFConfig, data["radio"], "radio")
+    for section, cls in (("routing_policy", RoutingPolicyConfig), ("repeater", RepeaterConfig)):
+        if section in data:
+            data[section] = _construct(cls, data[section], section)
     if "regions" in data:
         table = data["regions"]
-        _keys(table, RegionsConfig.__dataclass_fields__)
+        _keys(table, RegionsConfig.__dataclass_fields__, "regions")
         entries = table.get("entries", [])
         if not isinstance(entries, list):
-            raise ValueError("regions.entries must be an array of tables")
+            raise ConfigurationError("regions.entries must be an array of tables")
         parsed = []
-        for entry in entries:
-            _keys(entry, RegionConfig.__dataclass_fields__)
-            if "name" not in entry:
-                raise ValueError("Region entry requires a name")
-            parsed.append(RegionConfig(**entry))
-        data["regions"] = RegionsConfig(tuple(parsed), table.get("home"), table.get("default"))
+        for index, entry in enumerate(entries):
+            parsed.append(_construct(RegionConfig, entry, f"regions.entries[{index}]"))
+        data["regions"] = _construct(RegionsConfig, dict(entries=tuple(parsed),
+                                     home=table.get("home"), default=table.get("default")), "regions")
     fmt = data.get("format", "human")
     heartbeat = data.get("heartbeat_interval", 15.0)
-    if fmt not in ("human", "jsonl") or not _seconds(heartbeat):
-        raise ValueError("Invalid format or heartbeat_interval (0.05..300 seconds)")
+    if fmt not in ("human", "jsonl"):
+        raise ConfigurationError("format: expected human or jsonl")
+    if not _seconds(heartbeat):
+        raise ConfigurationError("heartbeat_interval: expected 0.05..300 seconds")
     entries = data.get("radios")
     if not isinstance(entries, list) or not entries:
-        raise ValueError("At least one [[radios]] table is required")
+        raise ConfigurationError("At least one [[radios]] table is required")
     radios = []
-    for entry in entries:
-        _keys(entry, ("id", "host", "port", "connect_timeout", "token_env"))
-        if not _text(entry.get("id")) or not _text(entry.get("host")):
-            raise ValueError("Each radio needs a non-empty id and host without control characters")
+    for index, entry in enumerate(entries):
+        section = f"radios[{index}]"
+        _keys(entry, RadioConfig.__dataclass_fields__, section)
+        for name in ("id", "host"):
+            if not _text(entry.get(name)):
+                raise ConfigurationError(f"{section}.{name}: required non-empty text without control characters")
         port = entry.get("port", 5055)
         timeout = entry.get("connect_timeout", 3.0)
-        if type(port) is not int or not 1 <= port <= 65535 or not _seconds(timeout):
-            raise ValueError("Invalid port or connect_timeout (0.05..300 seconds)")
+        if type(port) is not int or not 1 <= port <= 65535:
+            raise ConfigurationError(f"{section}.port: expected integer 1..65535")
+        if not _seconds(timeout):
+            raise ConfigurationError(f"{section}.connect_timeout: expected 0.05..300 seconds")
         if "token_env" in entry and not _text(entry["token_env"]):
-            raise ValueError("token_env must name an environment variable")
+            raise ConfigurationError(f"{section}.token_env: must name an environment variable")
         radio = RadioConfig(**entry)
         if any(r.id == radio.id or (r.host, r.port) == (radio.host, radio.port) for r in radios):
-            raise ValueError("Radio ids and TCP endpoints must be unique")
+            raise ConfigurationError("Radio ids and TCP endpoints must be unique")
         radios.append(radio)
-    return Config(radios=tuple(radios), **{k: v for k, v in data.items() if k != "radios"})
+    return _construct(Config, dict(data, radios=tuple(radios)), "top-level")

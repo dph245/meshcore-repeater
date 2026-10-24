@@ -1,4 +1,5 @@
 """Instance-owned public region configuration and Core-backed scope resolution."""
+from .config_errors import ConfigurationError
 from dataclasses import dataclass
 import re
 
@@ -11,12 +12,12 @@ from .routing_policy import PolicyInput, ScopeInfo
 def canonical_name(value):
     # Deliberately portable ASCII subset of the firmware's permissive name parser.
     if not isinstance(value, str):
-        raise ValueError("Region name must be text")
+        raise ConfigurationError("Region name must be text")
     name = value.removeprefix("#")
     if value == "*":
         return value
     if len(value.encode()) > 30 or not re.fullmatch(r"[A-Za-z0-9_-]+", name):
-        raise ValueError("Invalid public region name (private regions unsupported)")
+        raise ConfigurationError("Invalid public region name (private regions unsupported)")
     return name
 
 
@@ -32,11 +33,11 @@ class RegionConfig:
         if self.parent is not None:
             object.__setattr__(self, "parent", canonical_name(self.parent))
         if type(self.allow_flood) is not bool:
-            raise ValueError("allow_flood must be boolean")
+            raise ConfigurationError("allow_flood must be boolean")
         if self.key_type != "public_auto":
-            raise ValueError("Only public_auto region keys are supported")
+            raise ConfigurationError("Only public_auto region keys are supported")
         if self.name == "*" and self.parent is not None:
-            raise ValueError("Wildcard cannot have a parent")
+            raise ConfigurationError("Wildcard cannot have a parent")
 
 
 @dataclass(frozen=True)
@@ -47,21 +48,21 @@ class RegionsConfig:
 
     def __post_init__(self):
         if not isinstance(self.entries, tuple) or not all(isinstance(e, RegionConfig) for e in self.entries):
-            raise ValueError("regions.entries must contain RegionConfig entries")
+            raise ConfigurationError("regions.entries must contain RegionConfig entries")
         names = {e.name for e in self.entries}
         if len(names) != len(self.entries):
-            raise ValueError("Duplicate region names")
+            raise ConfigurationError("Duplicate region names")
         if len(names - {"*"}) > 32:
-            raise ValueError("At most 32 public regions supported")
+            raise ConfigurationError("At most 32 public regions supported")
         parents = {e.name: e.parent for e in self.entries}
         for entry in self.entries:
             visited = set()
             current = entry.name
             while current is not None and current != "*":
                 if current in visited:
-                    raise ValueError("Region parent cycle")
+                    raise ConfigurationError("Region parent cycle")
                 if current not in parents:
-                    raise ValueError("Unknown region parent")
+                    raise ConfigurationError("Unknown region parent")
                 visited.add(current)
                 current = parents[current]
         for field in ("home", "default"):
@@ -69,7 +70,7 @@ class RegionsConfig:
             if value is not None:
                 value = canonical_name(value)
                 if value not in names | {"*"}:
-                    raise ValueError("Unknown home/default region")
+                    raise ConfigurationError("Unknown home/default region")
                 object.__setattr__(self, field, value)
 
 

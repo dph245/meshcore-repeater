@@ -1,4 +1,5 @@
 """Instance-owned routing policy; no transport, scheduler or mutable global state."""
+from .config_errors import ConfigurationError
 from dataclasses import dataclass
 from typing import Callable
 
@@ -17,11 +18,11 @@ class RoutingPolicyConfig:
 
     def __post_init__(self):
         if self.mode not in ("disabled", "observe", "enforce"):
-            raise ValueError("routing_policy.mode must be disabled, observe or enforce")
+            raise ConfigurationError("routing_policy.mode must be disabled, observe or enforce")
         for name in ("flood_max", "flood_max_unscoped", "flood_max_advert"):
             value = getattr(self, name)
             if type(value) is not int or not 0 <= value <= 64:
-                raise ValueError(f"routing_policy.{name} must be an integer 0..64")
+                raise ConfigurationError(f"routing_policy.{name} must be an integer 0..64")
 
 
 @dataclass(frozen=True)

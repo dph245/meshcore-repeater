@@ -6,6 +6,7 @@ import os
 import signal
 
 from .config import load_config
+from .config_errors import ConfigurationError
 from .observer import format_record, record
 from .radio import RxOnlyRadio, RepeaterRadio
 from .identity import create_identity, load_identity
@@ -174,7 +175,11 @@ def main():
             print(f"Configuration valid: one radio, mode={config.mode}; no connection opened")
             return
         asyncio.run(_main(config, args.enable_rf_tx))
-    except (OSError, ValueError, RuntimeError) as error:
+    except ConfigurationError as error:
+        parser.exit(1, f"Configuration invalid: {error}\n")
+    except OSError:
+        parser.exit(1, "Error: cannot read required file; check existence, permissions and file type\n")
+    except (ValueError, RuntimeError) as error:
         parser.exit(1, f"Error: {error}\n")
 
 

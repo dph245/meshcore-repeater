@@ -48,6 +48,21 @@ des freigegebenen Labormodems eintragen, `mode = "observe"` belassen und offline
 meshcore-repeater --config config.local.toml --check-config
 ```
 
+Der Check funktioniert nach der Installation vollständig offline (alternativ:
+`python -m meshcore_repeater.cli --config config.local.toml --check-config`).
+Er prüft TOML, Konfigurationsfelder und im Repeater-Modus die RF-Voraussetzungen,
+öffnet weder Funk- noch MQTT-Verbindungen und liest oder erzeugt keine Identität.
+Exit-Code 0 bedeutet gültig, 1 bedeutet Fehler. Er prüft keine Erreichbarkeit,
+Hardware, Schlüsseldatei oder Verfügbarkeit von Zugangsdaten; diese Prüfungen
+ersetzt er nicht.
+
+Fehler nennen ein bekanntes Feld oder den TOML-Abschnitt und eine sichere Ursache,
+z. B. `mqtt.port: expected integer 1..65535`. Werte, unbekannte Schlüsselnamen,
+Dateipfade und rohe Parsermeldungen werden nicht ausgegeben. `private_key_file`
+(bzw. `identity_path`) gehört vor die erste `[section]`/`[[radios]]` auf die oberste
+TOML-Ebene. Dieselben sicheren Konfigurationsdiagnosen erscheinen im
+Produktions-Preflight.
+
 Erst nach bewusster Auswahl des freien Labormodems verbindet dieser Aufruf:
 
 ```sh

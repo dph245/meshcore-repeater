@@ -1,4 +1,5 @@
 """Periodic noise diagnostics; only timestamped, explicitly valid hardware samples."""
+from .config_errors import ConfigurationError
 import asyncio
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -12,9 +13,9 @@ class NoiseConfig:
 
     def __post_init__(self):
         if type(self.enabled) is not bool:
-            raise ValueError("noise_floor.enabled must be boolean")
+            raise ConfigurationError("noise_floor.enabled must be boolean")
         if type(self.interval) not in (float, int) or not math.isfinite(self.interval) or not 1 <= self.interval <= 86400:
-            raise ValueError("Invalid noise_floor.interval (1..86400 seconds)")
+            raise ConfigurationError("Invalid noise_floor.interval (1..86400 seconds)")
 
 
 @dataclass(frozen=True)

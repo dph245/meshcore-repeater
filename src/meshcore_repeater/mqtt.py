@@ -1,4 +1,5 @@
 """Observer-compatible MQTT, isolated from the radio event loop by a bounded queue."""
+from .config_errors import ConfigurationError
 from dataclasses import dataclass
 import json
 import logging
@@ -26,27 +27,29 @@ class MQTTConfig:
     max_age: float = 60.0
 
     def __post_init__(self):
-        for value in (self.enabled, self.tls):
+        for name in ("enabled", "tls"):
+            value = getattr(self, name)
             if type(value) is not bool:
-                raise ValueError("MQTT flags must be boolean")
-        for value in (self.host, self.username_env, self.password_env, self.topic, self.client_id):
+                raise ConfigurationError(f"mqtt.{name}: expected boolean")
+        for name in ("host", "username_env", "password_env", "topic", "client_id"):
+            value = getattr(self, name)
             if not isinstance(value, str) or any(ord(c) < 32 for c in value):
-                raise ValueError("Invalid MQTT text option")
+                raise ConfigurationError(f"mqtt.{name}: expected text without control characters")
         if self.enabled and not self.host.strip():
-            raise ValueError("MQTT requires a broker host")
+            raise ConfigurationError("mqtt.host: required when MQTT is enabled")
         if self.transport not in ("tcp", "websockets"):
-            raise ValueError("Invalid MQTT transport")
+            raise ConfigurationError("mqtt.transport: expected tcp or websockets")
         if type(self.port) is not int or not 1 <= self.port <= 65535:
-            raise ValueError("Invalid MQTT port")
+            raise ConfigurationError("mqtt.port: expected integer 1..65535")
         if type(self.queue_size) is not int or not 1 <= self.queue_size <= 65536:
-            raise ValueError("Invalid MQTT queue size")
+            raise ConfigurationError("mqtt.queue_size: expected integer 1..65536")
         if type(self.max_age) not in (float, int) or not math.isfinite(self.max_age) or not 1 <= self.max_age <= 300:
-            raise ValueError("Invalid MQTT maximum queue age")
+            raise ConfigurationError("mqtt.max_age: expected number 1..300")
         for value in (self.topic, self.client_id):
             if "{public_key}" not in value or any(c in value.replace("{public_key}", "") for c in "{}+#"):
-                raise ValueError("MQTT topic and client_id must contain {public_key}, without other placeholders or wildcards")
+                raise ConfigurationError("MQTT topic and client_id must contain {public_key}, without other placeholders or wildcards")
         if self.topic.endswith("/") or len(self.topic.encode()) > 512 or len(self.client_id.encode()) > 128:
-            raise ValueError("Invalid MQTT topic or client_id length")
+            raise ConfigurationError("Invalid MQTT topic or client_id length")
 
 
 def rx_message(rx, name, public_key, meshcore_id):
