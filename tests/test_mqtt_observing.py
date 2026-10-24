@@ -10,6 +10,7 @@ from unittest.mock import Mock
 import pytest
 
 from meshcore_repeater.cli import run
+from meshcore_repeater.event_logging import LoggingConfig
 from meshcore_repeater.config import Config, RadioConfig, load_config
 from meshcore_repeater.identity import create_identity
 from meshcore_repeater.mqtt import MQTTConfig, Publisher, rx_message
@@ -144,8 +145,9 @@ async def test_real_client_broker_failure_reconnect_qos_retain_and_expiry(caplog
     assert 'reconnect_in=' in caplog.text
 
 
+@pytest.mark.parametrize("level", ["INFO", "DEBUG", "WARNING", "ERROR"])
 @pytest.mark.parametrize("blocked", [False, True])
-async def test_observing_before_duplicate_invalid_and_routing_filters(tmp_path, monkeypatch, blocked):
+async def test_observing_before_duplicate_invalid_and_routing_filters(tmp_path, monkeypatch, blocked, level, caplog):
     key = tmp_path / 'identity.key'
     create_identity(key)
     publisher = Publisher(MQTTConfig(), 'West', KEYS[0])
@@ -155,7 +157,7 @@ async def test_observing_before_duplicate_invalid_and_routing_filters(tmp_path, 
     stop = asyncio.Event()
     lines = []
     config = Config(radios=(RadioConfig('west', '127.0.0.1', peer.port),),
-                    mode='simulate', identity_path=str(key), format='jsonl',
+                    mode='simulate', identity_path=str(key), format='jsonl', logging=LoggingConfig(level=level),
                     mqtt=MQTTConfig(enabled=True, host='unused.invalid'))
     def factory(**kwargs):
         radio = RxOnlyRadio(**kwargs)
@@ -171,8 +173,11 @@ async def test_observing_before_duplicate_invalid_and_routing_filters(tmp_path, 
         await writer.drain()
         await until(lambda: publisher.queue.qsize() == 3)
         assert [publisher.queue.get_nowait()[2][0].data for _ in packets] == packets
-        assert len([e for e in lines if e['event'] == 'rx']) == 3
-        assert any(e['event'] == 'routing_decision' for e in lines)
+        assert len([e for e in lines if e['event'] == 'rx']) == (3 if level == 'DEBUG' else 0)
+        assert any(e['event'] == 'routing_decision' for e in lines) == (level == 'DEBUG')
+        if level != 'DEBUG':
+            assert not any('payload=' in r.message or 'Duplicate packet ignored' in r.message
+                           for r in caplog.records)
         if blocked:
             assert all(e['forwarding_block_reason'] == 'rf_configuration_in_progress'
                        for e in lines if e['event'] == 'rx')
@@ -265,6 +270,7 @@ async def test_broker_failure_and_noise_do_not_block_loopback_tx(tmp_path, monke
     stop, events = asyncio.Event(), []
     config = Config(radios=(RadioConfig('west', '127.0.0.1', peer.port),),
                     mode='repeater', radio=live_rf(), identity_path=str(key), format='jsonl',
+                    logging=LoggingConfig(level='DEBUG'),
                     mqtt=MQTTConfig(enabled=True, host='unused.invalid'),
                     noise_floor=NoiseConfig(enabled=True, interval=1))
     task = asyncio.create_task(run(config, stop, emit=lambda s: events.append(json.loads(s)), enable_rf_tx=True))

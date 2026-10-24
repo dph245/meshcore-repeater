@@ -41,7 +41,8 @@ def validate_policy(packet, *, self_public_key=None):
     if packet.is_route_flood() and kind not in _FLOOD_TYPES:
         raise ValidationError("flood_type_not_forwardable")
     if kind == PAYLOAD_TYPE_MULTIPART:
-        raise ValidationError("multipart_forwarding_unsupported")
+        if len(payload) < 5 or payload[0] & 15 != PAYLOAD_TYPE_ACK:
+            raise ValidationError("multipart_ack_invalid")
     if len(payload) < _MINIMUM.get(kind, 0):
         raise ValidationError("payload_too_short")
     if packet.is_route_direct() and kind == PAYLOAD_TYPE_CONTROL and payload[0] & 0x80:

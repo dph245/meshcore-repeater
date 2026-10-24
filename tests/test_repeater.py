@@ -13,6 +13,7 @@ from openhop_core.protocol.packet_utils import PathUtils, calculate_lora_airtime
 from openhop_core.hardware import protocol_constants as p
 
 from meshcore_repeater.rf import RFConfig
+from meshcore_repeater.event_logging import LoggingConfig
 from meshcore_repeater.cli import run
 from meshcore_repeater.config import Config, RadioConfig, load_config
 from meshcore_repeater.identity import create_identity, load_identity
@@ -35,6 +36,7 @@ def live_rf():
 
 
 def config(**kwargs):
+    kwargs.setdefault("logging", LoggingConfig(level="DEBUG"))
     return Config((RadioConfig("lab", "127.0.0.1"),), **kwargs)
 
 
@@ -283,7 +285,7 @@ async def test_simulate_then_observe_over_real_loopback(key_path):
             verdict = [e for e in records if e["event"] == "routing_decision"]
             assert len(verdict) == 1 and verdict[0]["rx_id"] == rx["rx_id"]
             if mode == "observe":
-                assert all(e["event"] in ("rx", "routing_decision", "rf_state") for e in records)
+                assert all(e["event"] in ("rx", "routing_decision", "rf_state", "statistics", "shutdown", "connection_state") for e in records)
                 assert verdict[0]["decision"] == "policy_blocked"
                 assert verdict[0]["reason"] == "observe_mode"
             else:

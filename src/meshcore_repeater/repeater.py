@@ -9,6 +9,7 @@ from openhop_core.node.dispatcher import Dispatcher
 from openhop_core.protocol.packet_utils import calculate_lora_airtime_ms, PathUtils
 from openhop_core.protocol.constants import (
     PATH_HASH_COUNT_MASK, PAYLOAD_TYPE_TRACE, PAYLOAD_TYPE_ACK, ROUTE_TYPE_DIRECT,
+    PAYLOAD_TYPE_MULTIPART,
 )
 from .diagnostics import RoutingTrace, routing_trace, DiagnosticPacketFilter, now
 
@@ -22,6 +23,18 @@ from openhop_core.protocol.packet import Packet
 from .validation import ValidationError, validate_raw, validate_packet, validate_forward_input
 
 _ingress_generation = ContextVar("ingress_generation", default=None)
+
+
+class AckForward(Packet):
+    __slots__ = ("_ack_key", "_ack_receive_delay")
+
+    @classmethod
+    def wrap(cls, packet):
+        result = cls()
+        for slot in Packet.__slots__:
+            if hasattr(packet, slot):
+                setattr(result, slot, getattr(packet, slot))
+        return result
 
 
 class Backend:
@@ -123,6 +136,8 @@ class ManagedDispatcher(Dispatcher):
         self.tasks = set()
         self.forward_tasks = set()
         self.flood_guard = FloodGuard()
+        self.ack_config = config.ack
+        self.pending_acks = set()
         self.repeater_id = config.name
         self.region_resolver = RegionResolver(config.regions) if config.regions is not None else None
         self.routing_policy = RoutingPolicy(config.routing_policy, **(
@@ -133,6 +148,11 @@ class ManagedDispatcher(Dispatcher):
         self.airtime_budget_factor = config.airtime_budget_factor
         self.set_client_repeat_enabled(True)
         self.local_services = LocalServices(self, config)
+
+    def _log(self, message):
+        # Core ignores log_fn for its per-packet messages and logs at INFO.
+        # These are diagnostic traces, never production lifecycle output.
+        self._logger.debug(message)
 
     async def _managed(self, method, *args, **kwargs):
         if self.closed:
@@ -281,12 +301,37 @@ class ManagedDispatcher(Dispatcher):
 
     def _build_direct_forward(self, pkt, self_key):
         forward = super()._build_direct_forward(pkt, self_key)
-        if forward is not None and pkt.get_payload_type() == PAYLOAD_TYPE_ACK:
-            # Mesh::routeDirectRecvAcks -> createAck(payload, payload_len):
-            # retain ALL ACK bytes, but rebuild as ordinary DIRECT (also when
-            # ingress was TRANSPORT_DIRECT). Only the independent copy changes.
-            forward.header = (PAYLOAD_TYPE_ACK << 2) | ROUTE_TYPE_DIRECT
-            forward.transport_codes = [0, 0]
+        if forward is None or pkt.get_payload_type() not in (PAYLOAD_TYPE_ACK, PAYLOAD_TYPE_MULTIPART):
+            return forward
+        forward = AckForward.wrap(forward)
+        multipart = pkt.get_payload_type() == PAYLOAD_TYPE_MULTIPART
+        # Preserve every embedded ACK byte, including six-byte DM extensions.
+        payload = bytes(pkt.payload[1:] if multipart else pkt.payload)
+        key = hashlib.sha256(bytes([PAYLOAD_TYPE_ACK]) + payload).hexdigest()[:16]
+        trace = routing_trace.get()
+        # Reserve across the whole sequence (even if airtime admission takes
+        # longer than Core's seen TTL). No second sequence from its final ACK.
+        duplicate = key in self.pending_acks
+        if multipart:
+            duplicate = duplicate or self.packet_filter.is_duplicate(key)
+        if duplicate:
+            if trace is not None:
+                trace.decision, trace.reason = "duplicate", "ack_sequence_seen"
+            return None
+        if len(self.pending_acks) >= 256:
+            if trace is not None:
+                trace.decision, trace.reason = "policy_blocked", "ack_queue_capacity"
+            return None
+        forward.header = (PAYLOAD_TYPE_ACK << 2) | ROUTE_TYPE_DIRECT
+        forward.transport_codes = [0, 0]
+        forward.payload = bytearray(payload)
+        forward.payload_len = len(payload)
+        forward._ack_key = key
+        # The wire has no spacing field: receive timing stays the firmware's
+        # 300ms, regardless of our locally configured transmit spacing.
+        forward._ack_receive_delay = ((pkt.payload[0] >> 4) + 1) * 300 if multipart else 0
+        self.packet_filter.track_packet(key)
+        self.pending_acks.add(key)
         return forward
 
     def _build_client_repeat_forward(self, pkt):
@@ -334,6 +379,8 @@ class ManagedDispatcher(Dispatcher):
                                  planned_meshcore_id=forward.calculate_packet_hash().hex())
             if pkt.is_route_flood():
                 trace.planned["appended_repeater_hash"] = bytes(forward.path[len(pkt.path):]).hex()
+        elif trace.decision == "duplicate" or trace.reason == "ack_queue_capacity":
+            pass
         elif pkt.is_route_flood() and self.local_identity is not None and PathUtils.is_path_at_max_hops(pkt.path_len):
             trace.decision = "hop_limit" if pkt.get_path_hash_count() == PATH_HASH_COUNT_MASK else "path_limit"
             trace.reason = "core_flood_path_capacity"
@@ -429,6 +476,46 @@ class ManagedDispatcher(Dispatcher):
                                        reason="core_send_returned_without_backend_result"))
         return result
 
+    async def _transmit_ack_sequence(self, packet):
+        trace = routing_trace.get()
+        delay = self._client_repeat_delay_ms(packet) + packet._ack_receive_delay
+        if trace is not None:
+            trace.planned["planned_delay_ms"] = delay
+        await asyncio.sleep(delay / 1000)
+        due = time.monotonic()
+        try:
+            for remaining in range(self.ack_config.extra_transmissions, -1, -1):
+                if self.closed or _ingress_generation.get() != self.radio.radio.generation:
+                    break
+                frame = self._copy_packet_for_forward(packet)
+                if remaining:
+                    frame.header = (PAYLOAD_TYPE_MULTIPART << 2) | ROUTE_TYPE_DIRECT
+                    frame.payload = bytearray([(remaining << 4) | PAYLOAD_TYPE_ACK]) + frame.payload
+                    frame.payload_len += 1
+                    try:
+                        validate_packet(frame)
+                    except ValidationError:
+                        # An ACK at maximum payload size still gets its normal
+                        # final frame; adding the multipart byte cannot fit.
+                        self.radio.emit(dict(event="ack_extra_skipped", reason="packet_size_limit"))
+                        continue
+                await asyncio.sleep(max(0, due - time.monotonic()))
+                if trace is not None:
+                    trace.tx_terminal = False
+                    trace.planned.update(ack_kind="extra" if remaining else "normal",
+                                         ack_remaining=remaining)
+                try:
+                    await self.send_packet(frame, wait_for_ack=False)
+                except Exception:
+                    # send_packet already reports the safe exception class.
+                    # A failed redundant frame must not suppress the final ACK.
+                    pass
+                # No catch-up burst after queue/budget stalls; no lock held
+                # during spacing. Failed sends do not create retries.
+                due = time.monotonic() + self.ack_config.spacing_ms / 1000
+        finally:
+            self.packet_filter.track_packet(packet._ack_key)
+
     async def _client_repeat_transmit(self, *args, **kwargs):
         trace = routing_trace.get()
         if trace is not None:
@@ -437,12 +524,16 @@ class ManagedDispatcher(Dispatcher):
         self.forward_tasks.add(task)
         cancelled = False
         try:
+            if args and hasattr(args[0], "_ack_key"):
+                return await self._managed(self._transmit_ack_sequence, args[0])
             return await self._managed(super()._client_repeat_transmit, *args, **kwargs)
         except asyncio.CancelledError:
             cancelled = True
             raise
         finally:
             self.forward_tasks.discard(task)
+            if args and hasattr(args[0], "_ack_key"):
+                self.pending_acks.discard(args[0]._ack_key)
             self._release_flood(trace)
             if trace is not None and not trace.tx_terminal:
                 trace.tx_terminal = True
@@ -474,3 +565,4 @@ class ManagedDispatcher(Dispatcher):
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         self.flood_guard.pending.clear()
+        self.pending_acks.clear()

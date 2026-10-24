@@ -100,3 +100,15 @@ enabled = false
 interval = 300.0
 # Current OpenHop TCP firmware lacks sample validity/age: reports unavailable.
 # See docs/sprint-3g.md before enabling.
+
+# Redundante DIRECT-ACKs: 0 = bisheriges Verhalten, 1 = Multi-ACK,
+# 2/3 = experimentell. Alle Frames durchlaufen TX-Lock und Airtime-Budget.
+[ack]
+extra_transmissions = 0
+spacing_ms = 300 # 100..5000; Budget/Queue/Airtime können den Abstand verlängern
+
+# SD-schonender Standard; DEBUG aktiviert einzelne Paket-/Routing-Ereignisse.
+[logging]
+level = "INFO" # ERROR, WARNING, INFO, DEBUG
+statistics_interval = 300 # Sekunden, 10..3600
+warning_interval = 60 # Sekunden, 1..3600

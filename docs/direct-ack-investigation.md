@@ -190,3 +190,7 @@ MULTIPART-ACK-Forwarding und zusätzliche ACK-Wiederholungen bleiben wie bisher 
 implementiert; sie sind von den hier empfangenen Paketen vom Typ ACK getrennt.
 Die Korrektur wurde nicht auf echter Funkhardware erprobt. Eine spätere Hardware-
 Abnahme benötigt eine eigene Freigabe.
+
+Nachtrag Sprint 3h: Die oben beschriebene damalige Einschränkung zu Multipart-ACKs
+ist durch [konfigurierbare Multi-ACK-Unterstützung](sprint-3h.md) aufgehoben.
+Die Sechs-Byte-Regressionen bleiben Bestandteil der Testsuite.

@@ -5,6 +5,8 @@ from pathlib import Path
 import tomllib
 
 from .config_errors import ConfigurationError
+from .ack import AckConfig
+from .event_logging import LoggingConfig
 from .mqtt import MQTTConfig
 from .noise import NoiseConfig
 from .local_services import RepeaterConfig
@@ -25,6 +27,8 @@ class RadioConfig:
 @dataclass(frozen=True)
 class Config:
     radios: tuple[RadioConfig, ...]
+    ack: AckConfig = field(default_factory=AckConfig)
+    logging: LoggingConfig = field(default_factory=LoggingConfig)
     mqtt: MQTTConfig = field(default_factory=MQTTConfig)
     noise_floor: NoiseConfig = field(default_factory=NoiseConfig)
     format: str = "human"
@@ -44,6 +48,8 @@ class Config:
     airtime_budget_factor: float = 99.0
 
     def __post_init__(self):
+        if not isinstance(self.ack, AckConfig) or not isinstance(self.logging, LoggingConfig):
+            raise ConfigurationError("Invalid ack/logging configuration")
         if not isinstance(self.mqtt, MQTTConfig) or not isinstance(self.noise_floor, NoiseConfig):
             raise ConfigurationError("Invalid observer configuration")
         if not isinstance(self.repeater, RepeaterConfig):
@@ -139,7 +145,8 @@ def load_config(path: str | Path) -> Config:
             raise ConfigurationError("Use only one of private_key_file and identity_path")
         data["identity_path"] = data.pop("private_key_file")
     _keys(data, Config.__dataclass_fields__)
-    for section, cls in (("mqtt", MQTTConfig), ("noise_floor", NoiseConfig)):
+    for section, cls in (("mqtt", MQTTConfig), ("noise_floor", NoiseConfig),
+                         ("ack", AckConfig), ("logging", LoggingConfig)):
         if section in data:
             data[section] = _construct(cls, data[section], section)
     if "radio" in data:

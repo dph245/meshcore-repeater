@@ -77,6 +77,7 @@ class Publisher:
         self.failures = 0
         self.published = 0
         self.connected = False
+        self.connections = 0
         self.client_factory = client_factory or self._client
 
     def _client(self):
@@ -132,6 +133,7 @@ class Publisher:
                 client.connect(self.config.host, self.config.port, keepalive=30)
                 self._pump_until(client, client.is_connected)
                 self.connected = True
+                self.connections += 1
                 LOG.info("MQTT observer=%s connected", self.public_key)
                 stable_since = time.monotonic()
                 while not self.stopping.is_set():

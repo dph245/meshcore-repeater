@@ -172,7 +172,7 @@ def test_advert_size_bounds(size):
     (14, 1, b"opaque", False), (14, 2, b"opaque", True),
     (15, 1, b"opaque", False), (15, 2, b"opaque", True),
     (11, 2, b"\x80", False), (11, 2, b"\x00", True),
-    (11, 1, b"\x00", False), (10, 2, b"\x03abcd", False),
+    (11, 1, b"\x00", False), (10, 2, b"\x03abcd", True),
     (10, 1, b"\x03abcd", False), (9, 1, b"\x00" * 9, False),
 ])
 def test_reference_and_explicit_safety_type_policy(kind, route, payload, allowed):

@@ -306,3 +306,8 @@ Einrichtung, Startprüfungen, Updates und Rückkehr zu einem früheren Git-Stand
 MQTT ist standardmäßig aus. RX wird vor Deduplication/Routing mit vollständigem
 Public Key als Observer-ID publiziert. Der aktuelle OpenHop-TCP-Noise-Cache hat
 keine Gültigkeits-/Altersmetadaten; deshalb wird er als nicht verfügbar gemeldet.
+
+Multi-ACKs und SD-schonende Protokollierung sind pro Instanz konfigurierbar:
+[Anleitung, Referenzabgleich und Grenzen](docs/sprint-3h.md). Standard ist weiterhin
+keine zusätzliche ACK-Aussendung; lokale Paketdiagnose erfordert jetzt
+`[logging] level = "DEBUG"`. MQTT-Observing bleibt unabhängig davon vollständig.
