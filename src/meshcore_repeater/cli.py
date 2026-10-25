@@ -22,7 +22,7 @@ async def run(config, stop, *, factory=None, emit=print, enable_rf_tx=False):
         raise ValueError("repeater requires --enable-rf-tx on every start")
     if enable_rf_tx and config.mode != "repeater":
         raise ValueError("--enable-rf-tx requires mode=repeater")
-    identity = load_identity(config.identity_path) if config.mode != "observe" or config.mqtt.enabled or config.noise_floor.enabled else None
+    identity = load_identity(config.identity_path) if config.mode != "observe" or any(b.enabled for b in config.mqtt_brokers) or config.noise_floor.enabled else None
     if config.mode == "repeater":
         config.require_live_rf()
     if factory is None:
@@ -32,7 +32,7 @@ async def run(config, stop, *, factory=None, emit=print, enable_rf_tx=False):
     radios = []
     dispatcher = None
     maintenance = None
-    publisher = None
+    publishers = []
     noise_tasks = []
     from .runtime import publish_status
     async def report_status():
@@ -56,7 +56,7 @@ async def run(config, stop, *, factory=None, emit=print, enable_rf_tx=False):
     async def report_statistics():
         while True:
             await asyncio.sleep(config.logging.statistics_interval)
-            events.statistics(dispatcher, publisher)
+            events.statistics(dispatcher, publishers)
     root = logging.getLogger()
     previous_level = root.level
     root.setLevel(config.logging.level)
@@ -65,8 +65,14 @@ async def run(config, stop, *, factory=None, emit=print, enable_rf_tx=False):
     status_task = asyncio.create_task(report_status())
     statistics_task = asyncio.create_task(report_statistics())
     try:
-        if config.mqtt.enabled:
-            publisher = Publisher(config.mqtt, config.name, identity.get_public_key().hex().upper())
+        for index, broker in enumerate(config.mqtt_brokers):
+            if not broker.enabled:
+                continue
+            publisher = Publisher(broker, config.name, identity.get_public_key().hex().upper())
+            if isinstance(config.mqtt, tuple):
+                publisher.client_id += f"-{index + 1}"
+            publisher.identity = identity
+            publishers.append(publisher)
             publisher.start()
         for entry in config.radios:
             if stop.is_set():
@@ -77,7 +83,7 @@ async def run(config, stop, *, factory=None, emit=print, enable_rf_tx=False):
                 if stop.is_set():
                     return
                 item = record(rx)
-                if publisher is not None:
+                for publisher in publishers:
                     publisher.observe(rx, item["meshcore_id"])
                 item["mode"] = config.mode
                 events(item)
@@ -126,7 +132,7 @@ async def run(config, stop, *, factory=None, emit=print, enable_rf_tx=False):
                 raise RuntimeError("RF startup check failed; TX remains blocked (see rf_state)")
             if config.noise_floor.enabled:
                 monitor = NoiseMonitor(config.noise_floor, radio, config.name, identity.get_public_key().hex().upper(),
-                    lambda item: events(item), publisher)
+                    lambda item: events(item), publishers)
                 await monitor.sample()
                 noise_tasks.append(asyncio.create_task(monitor.run()))
             if dispatcher is not None:
@@ -140,7 +146,7 @@ async def run(config, stop, *, factory=None, emit=print, enable_rf_tx=False):
         for task in noise_tasks:
             task.cancel()
         await asyncio.gather(*noise_tasks, return_exceptions=True)
-        if publisher is not None:
+        for publisher in publishers:
             publisher.stopping.set()
         statistics_task.cancel()
         await asyncio.gather(statistics_task, return_exceptions=True)
@@ -157,9 +163,8 @@ async def run(config, stop, *, factory=None, emit=print, enable_rf_tx=False):
         finally:
             results = await asyncio.gather(*(asyncio.to_thread(r.cleanup) for r in radios),
                                            return_exceptions=True)
-            if publisher is not None:
-                await asyncio.to_thread(publisher.close)
-            events.statistics(dispatcher, publisher)
+            await asyncio.gather(*(asyncio.to_thread(p.close) for p in publishers))
+            events.statistics(dispatcher, publishers)
             events(dict(event='shutdown', mode=config.mode))
             for handler in root.handlers:
                 handler.removeFilter(events.limiter)

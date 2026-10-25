@@ -300,7 +300,7 @@ angegebenen Hostpfaden und werden schreibgeschützt eingebunden.
 Einrichtung, Startprüfungen, Updates und Rückkehr zu einem früheren Git-Stand:
 [Docker-Compose-Anleitung](docs/deployment.md).
 
-## Optionales MQTT-Observing (Sprint 3g)
+## Optionales MQTT-Observing (Sprint 3g / 3i)
 
 [Konfiguration für West/Ost, Protokollprüfung und Noise-Floor-Grenze](docs/sprint-3g.md).
 MQTT ist standardmäßig aus. RX wird vor Deduplication/Routing mit vollständigem
@@ -311,3 +311,7 @@ Multi-ACKs und SD-schonende Protokollierung sind pro Instanz konfigurierbar:
 [Anleitung, Referenzabgleich und Grenzen](docs/sprint-3h.md). Standard ist weiterhin
 keine zusätzliche ACK-Aussendung; lokale Paketdiagnose erfordert jetzt
 `[logging] level = "DEBUG"`. MQTT-Observing bleibt unabhängig davon vollständig.
+
+OnAir und BSMesh können gleichzeitig über unabhängige `[[mqtt]]`-Einträge
+arbeiten. Bestehendes `[mqtt]` bleibt gültig. [Konfiguration, JWT-Referenzabgleich
+und Tests für Sprint 3i](docs/sprint-3i.md).

@@ -412,10 +412,20 @@ async def test_simulate_loopback_reconnect_retains_seen_cache(key_path):
     cfg = replace(config(mode="simulate", identity_path=str(key_path)),
                   radios=(RadioConfig("lab", "127.0.0.1", peer.port),), format="jsonl")
     stop, lines = asyncio.Event(), []
-    task = asyncio.create_task(run(cfg, stop, emit=lines.append))
+    radios = []
+    def factory(**kwargs):
+        radio = RxOnlyRadio(**kwargs)
+        radios.append(radio)
+        return radio
+    task = asyncio.create_task(run(cfg, stop, factory=factory, emit=lines.append))
     try:
         for i in range(2):
             writer = await asyncio.wait_for(peer.ready.get(), 5)
+            # The peer sees RX_START before the driver's reconnect hook returns.
+            # Wait for receive readiness, otherwise this tests the reconnect gate.
+            async with asyncio.timeout(4):
+                while not radios[0]._receive_ready:
+                    await asyncio.sleep(.01)
             writer.write(rx_frame(packet(path=b"\x12" * i).write_to(), -70 - i * 10))
             await writer.drain()
             async with asyncio.timeout(4):

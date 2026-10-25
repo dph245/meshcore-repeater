@@ -29,7 +29,7 @@ class Config:
     radios: tuple[RadioConfig, ...]
     ack: AckConfig = field(default_factory=AckConfig)
     logging: LoggingConfig = field(default_factory=LoggingConfig)
-    mqtt: MQTTConfig = field(default_factory=MQTTConfig)
+    mqtt: MQTTConfig | tuple[MQTTConfig, ...] = field(default_factory=MQTTConfig)
     noise_floor: NoiseConfig = field(default_factory=NoiseConfig)
     format: str = "human"
     heartbeat_interval: float = 15.0
@@ -50,7 +50,9 @@ class Config:
     def __post_init__(self):
         if not isinstance(self.ack, AckConfig) or not isinstance(self.logging, LoggingConfig):
             raise ConfigurationError("Invalid ack/logging configuration")
-        if not isinstance(self.mqtt, MQTTConfig) or not isinstance(self.noise_floor, NoiseConfig):
+        if (not isinstance(self.mqtt, (MQTTConfig, tuple))
+                or not all(isinstance(b, MQTTConfig) for b in self.mqtt_brokers)
+                or not isinstance(self.noise_floor, NoiseConfig)):
             raise ConfigurationError("Invalid observer configuration")
         if not isinstance(self.repeater, RepeaterConfig):
             raise ConfigurationError("repeater must be a RepeaterConfig")
@@ -87,6 +89,10 @@ class Config:
                 or not math.isfinite(self.airtime_budget_factor)
                 or not 1 <= self.airtime_budget_factor <= 9999):
             raise ConfigurationError("airtime_budget_factor: expected number 1..9999")
+
+    @property
+    def mqtt_brokers(self):
+        return (self.mqtt,) if isinstance(self.mqtt, MQTTConfig) else self.mqtt
 
     def require_live_rf(self):
         if self.radio is None:
@@ -148,7 +154,12 @@ def load_config(path: str | Path) -> Config:
     for section, cls in (("mqtt", MQTTConfig), ("noise_floor", NoiseConfig),
                          ("ack", AckConfig), ("logging", LoggingConfig)):
         if section in data:
-            data[section] = _construct(cls, data[section], section)
+            if section == "mqtt" and isinstance(data[section], list):
+                brokers = tuple(_construct(cls, entry, f"mqtt[{i}]")
+                                for i, entry in enumerate(data[section]))
+                data[section] = brokers
+            else:
+                data[section] = _construct(cls, data[section], section)
     if "radio" in data:
         if set(data) & {"spreading_factor", "bandwidth", "coding_rate", "preamble_length"}:
             raise ConfigurationError("Do not mix [radio] with legacy airtime options")

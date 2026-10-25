@@ -124,8 +124,19 @@ class EventLogger:
             item.update(tx_queue_depth=len(dispatcher.forward_tasks),
                         ack_pending=len(dispatcher.pending_acks),
                         airtime_budget_ms=dispatcher._tx_budget_ms)
-        if publisher is not None:
+        if publisher is not None and not isinstance(publisher, list):
             item['mqtt'] = {k: getattr(publisher, k, 0) for k in
                             ('published', 'dropped', 'expired', 'failures', 'connections')}
             item['mqtt']['queue_depth'] = publisher.queue.qsize()
+            self(item)
+            return
+        publishers = publisher or []
+        if publishers:
+            counters = ('published', 'dropped', 'expired', 'failures', 'connections',
+                        'inflight_lost', 'renewals')
+            details = [{**{k: getattr(p, k, 0) for k in counters},
+                        'queue_depth': p.queue.qsize()} for p in publishers]
+            item['mqtt'] = {k: sum(d[k] for d in details) for k in (*counters, 'queue_depth')}
+            item['mqtt']['brokers'] = [dict(client_id=p.client_id, connected=p.connected, **d)
+                                        for p, d in zip(publishers, details)]
         self(item)

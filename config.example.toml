@@ -112,3 +112,22 @@ spacing_ms = 300 # 100..5000; Abstand geplanter Starts, ggf. länger durch Budge
 level = "INFO" # ERROR, WARNING, INFO, DEBUG
 statistics_interval = 300 # Sekunden, 10..3600
 warning_interval = 60 # Sekunden, 1..3600
+
+# Mehrere Broker: den obigen [mqtt]-Block durch [[mqtt]]-Blöcke ersetzen.
+# Die bisherigen OnAir-Werte bleiben im ersten Eintrag. Beispiel für den zweiten:
+# [[mqtt]]
+# enabled = false                  # erst nach Freigabe aktivieren
+# host = "mqtt.bsmesh.de"
+# port = 8885
+# transport = "websockets"
+# websocket_path = "/"            # BSMesh verwendet /, nicht Pahos Default /mqtt
+# tls = true
+# auth = "jwt"                    # signiert lokal mit der vorhandenen Identität
+# jwt_audience = "mqtt.bsmesh.de"
+# jwt_lifetime = 86400
+# keepalive = 55
+# topic = "meshcore/XXX/{public_key}" # vorhandenen IATA-Code einsetzen
+# queue_size = 256
+# max_age = 60.0
+# Listen-Client-IDs erhalten automatisch -1, -2, ...; [mqtt] bleibt unverändert.
+# Vollständige Anleitung: docs/sprint-3i.md

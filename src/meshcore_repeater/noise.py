@@ -58,9 +58,12 @@ class NoiseMonitor:
                      measured_at=reading.measured_at if valid else None,
                      source=reading.source, reason=reason, last_valid=self.last_valid)
         self.emit(event)
-        if self.publisher is not None:
+        publishers = self.publisher if isinstance(self.publisher, list) else [self.publisher]
+        for publisher in publishers:
+            if publisher is None:
+                continue
             # OnAir accepts integer dBm only. Preserve native precision in diagnostics.
-            self.publisher.offer("status", dict(status="online", timestamp=reading.measured_at if valid else now.isoformat(),
+            publisher.offer("status", dict(status="online", timestamp=reading.measured_at if valid else now.isoformat(),
                 origin=self.name, origin_id=self.public_key,
                 stats={"noise_floor": round(reading.value) if valid else None}), retain=True)
         return event
