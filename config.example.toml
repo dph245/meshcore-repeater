@@ -105,7 +105,7 @@ interval = 300.0
 # 2/3 = experimentell. Alle Frames durchlaufen TX-Lock und Airtime-Budget.
 [ack]
 extra_transmissions = 0
-spacing_ms = 300 # 100..5000; Budget/Queue/Airtime können den Abstand verlängern
+spacing_ms = 300 # 100..5000; Abstand geplanter Starts, ggf. länger durch Budget/Queue/Airtime
 
 # SD-schonender Standard; DEBUG aktiviert einzelne Paket-/Routing-Ereignisse.
 [logging]

@@ -23,9 +23,11 @@ selbst. MQTT-Observer, Hashes, IDs und vollständige Empfangsdaten bleiben gleic
 `spacing_ms` gilt lokal, nicht netzweit. Zulässig sind 100..5000 ms. Das Wire-Feld
 hat vier Bits (bis 15); der Betriebsgrenzwert ist bewusst 3 zusätzliche Frames,
 um Queue und Airtime auf höchstens vier Aussendungen pro angenommener Folge zu
-begrenzen. Die Abstände sind Mindestwartezeiten nach dem vorherigen Sendeversuch:
-Airtime und belegte TX-Queue verlängern sie, sie werden nicht durch Aufholbursts
-verkürzt. Vor dem ersten Frame bleibt der bisherige Core-Jitter wirksam.
+begrenzen. Die Abstände beziehen sich wie in MeshCore auf geplante Sendestarts,
+nicht auf eine zusätzliche Pause nach Ende der Funkübertragung. Airtime und
+belegte TX-Queue können sie verlängern. Nach verspäteter TX-Zulassung wird der
+nächste Termin von dieser Zulassung aus berechnet; es gibt keinen Aufholburst.
+Die exakte HF-Startzeit bleibt wegen CAD/LBT unter Kontrolle des Modems. Vor dem ersten Frame bleibt der bisherige Core-Jitter wirksam.
 
 Eingehende Multipart-ACKs verwenden für die Wartezeit `(remaining + 1) * 300 ms`
 wie MeshCore. Ihr Wire-Format enthält keinen konfigurierbaren Abstand. Unterschiedliche
@@ -58,7 +60,7 @@ wurden für diesen Sprint nicht geändert und kein Deployment durchgeführt.
 
 ## Referenz und Unterschiede
 
-Am 24.10.2026 geprüft: offizielle
+Am 24.10.2026 geprüft und am 25.10.2026 erneut abgeglichen: offizielle
 [Mesh.cpp](https://github.com/meshcore-dev/MeshCore/blob/main/src/Mesh.cpp),
 [Packet.cpp](https://github.com/meshcore-dev/MeshCore/blob/main/src/Packet.cpp) und
 [MyMesh.h](https://github.com/meshcore-dev/MeshCore/blob/main/examples/simple_repeater/MyMesh.h).
@@ -101,7 +103,9 @@ stdout/stderr auf den Host. Rotation begrenzt nur den belegten Platz. Nun filter
 ein gemeinsamer Ereignislogger **vor** JSON-Serialisierung/Ausgabe; MQTT wird
 vorher unabhängig davon bedient. Interne Diagnoseobjekte bleiben im RAM.
 
-Python-Logging geht auf stderr, ohne FileHandler. Zusätzliche laufende Logdateien
+Der eingebundene Core schreibt Paketdetails ursprünglich ebenfalls auf INFO;
+der Adapter stuft diese Meldungen auf DEBUG zurück. Python-Logging geht auf
+stderr, ohne FileHandler. Zusätzliche laufende Logdateien
 oder eine Datenbank existieren nicht. Identity wird beim normalen Start nur gelesen.
 Der optionale passive Status-Snapshot (`MESHCORE_STATUS=1`) schreibt alle zwei
 Sekunden nach `/run/meshcore-repeater`; Compose setzt die Variable nicht und mountet
@@ -116,3 +120,43 @@ vorher **24.130.000 Bytes**, INFO mit Abschlussstatistik **248 Bytes**. Das ist 
 Messung der Anwendungsausgabe, keine Messung physischer SD-Schreibzugriffe.
 Docker-JSON-Hüllen, Dateisystem/Journaling und sonstige Host-Dienste sind nicht
 enthalten; DEBUG entspricht für diese Last weiterhin dem ausführlichen Archiv.
+
+## Abschlussprüfung vom 25.10.2026
+
+Der vorhandene Stand aus Commit `52b7672` wurde fortgeführt, nicht neu aufgebaut.
+Beim erneuten Referenzabgleich wurde das Timing korrigiert: `spacing_ms` wird
+zwischen TX-Zulassungen geplant, statt nach jeder Übertragung zusätzlich zur
+Airtime zu warten. Nach Queue-/Budget-Stau verschiebt sich der Folgetermin mit.
+Die Diagnose enthält nun außerdem die tatsächlichen geplanten Wire-Hashes jedes
+Zusatzframes. Unkontrollierter Exception-Text des Backends wird vor dem Core-
+Logging auf die Fehlerklasse begrenzt, auch bei DEBUG.
+
+Ergebnisse:
+
+```text
+.venv/bin/python -m pytest -q
+975 passed in 57.49s
+
+.venv/bin/python -m pytest tests/test_multi_ack.py tests/test_event_logging.py -q
+79 passed in 7.97s
+
+.venv/bin/python -m meshcore_repeater.cli --config config.example.toml --check-config
+Configuration valid: one radio, mode=observe; no connection opened
+
+git diff --check
+Exit 0
+```
+
+Die Timing-Tests verwenden zusätzlich eine virtuelle Uhr: 50 ms Airtime dürfen
+nicht aus 300 ms Abstand 350 ms machen; fünf Sekunden Queue-Stau dürfen keine
+Aufholfolge erzeugen. Multipart-Empfang wird auch mit `remaining=0` und `15`
+(volle Feldbreite) geprüft. Der periodische Statistiktest verwendet einen
+kontrollierten Timer und ein Radio ohne I/O; die frühere Echtzeitvariante konnte
+im gemeinsamen Sandbox-Lauf in Timeout/Teardown hängen. Reale Threads und TCP
+werden weiterhin durch die bestehenden lokalen Loopback-Simulatoren geprüft.
+Die Gesamtsuite umfasst MQTT unter INFO/DEBUG/WARNING/ERROR, bisherige
+Sechs-Byte-ACK-, Flood-, Reconnect-, Policy-, Deployment- und Preflight-Regressionen.
+
+Kein produktiver Container wurde verändert oder gestartet, kein echtes Modem
+oder MQTT-Broker kontaktiert, keine reale Funkübertragung und kein Deployment.
+Eine Hardware-Abnahme und die Messung physischer SD-Schreibzugriffe stehen aus.

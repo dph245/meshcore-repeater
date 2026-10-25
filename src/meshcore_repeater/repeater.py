@@ -23,6 +23,7 @@ from openhop_core.protocol.packet import Packet
 from .validation import ValidationError, validate_raw, validate_packet, validate_forward_input
 
 _ingress_generation = ContextVar("ingress_generation", default=None)
+_ack_admission = ContextVar("ack_admission", default=None)
 
 
 class AckForward(Packet):
@@ -108,7 +109,12 @@ class Backend:
             await asyncio.sleep(airtime / 1000)
             result = {"airtime_ms": airtime}
         else:
-            result = await self.radio.send(data)
+            try:
+                result = await self.radio.send(data)
+            except Exception as error:
+                # Core logs exception text even in DEBUG. Preserve the class,
+                # never untrusted driver text (credentials or packet contents).
+                raise RuntimeError(type(error).__name__) from None
         item.update(success=result is not None, timestamp=now(),
                     decision="simulated" if self.mode == "simulate" else "tx_confirmed" if result is not None else "unknown",
                     reason="simulated_airtime_completed" if self.mode == "simulate" else "modem_confirmed" if result is not None else "backend_no_confirmation")
@@ -400,7 +406,7 @@ class ManagedDispatcher(Dispatcher):
             self._release_flood(trace)
 
     def _client_repeat_delay_ms(self, pkt):
-        delay = super()._client_repeat_delay_ms(pkt)
+        delay = super()._client_repeat_delay_ms(pkt) + getattr(pkt, "_ack_receive_delay", 0)
         trace = routing_trace.get()
         if trace is not None:
             trace.scheduled_monotonic = time.monotonic()
@@ -433,6 +439,9 @@ class ManagedDispatcher(Dispatcher):
         return delay
 
     async def _transmit_locked(self, *args, **kwargs):
+        admission = _ack_admission.get()
+        if admission is not None:
+            admission[0] = time.monotonic()
         trace = routing_trace.get()
         if trace is not None:
             current = time.monotonic()
@@ -478,7 +487,7 @@ class ManagedDispatcher(Dispatcher):
 
     async def _transmit_ack_sequence(self, packet):
         trace = routing_trace.get()
-        delay = self._client_repeat_delay_ms(packet) + packet._ack_receive_delay
+        delay = self._client_repeat_delay_ms(packet)
         if trace is not None:
             trace.planned["planned_delay_ms"] = delay
         await asyncio.sleep(delay / 1000)
@@ -503,16 +512,23 @@ class ManagedDispatcher(Dispatcher):
                 if trace is not None:
                     trace.tx_terminal = False
                     trace.planned.update(ack_kind="extra" if remaining else "normal",
-                                         ack_remaining=remaining)
+                                         ack_remaining=remaining,
+                                         planned_length=frame.get_raw_length(),
+                                         planned_raw_sha256=hashlib.sha256(frame.write_to()).hexdigest(),
+                                         planned_meshcore_id=frame.calculate_packet_hash().hex())
+                admission = [time.monotonic()]
+                token = _ack_admission.set(admission)
                 try:
                     await self.send_packet(frame, wait_for_ack=False)
                 except Exception:
                     # send_packet already reports the safe exception class.
                     # A failed redundant frame must not suppress the final ACK.
                     pass
+                finally:
+                    _ack_admission.reset(token)
                 # No catch-up burst after queue/budget stalls; no lock held
                 # during spacing. Failed sends do not create retries.
-                due = time.monotonic() + self.ack_config.spacing_ms / 1000
+                due = admission[0] + self.ack_config.spacing_ms / 1000
         finally:
             self.packet_filter.track_packet(packet._ack_key)
 

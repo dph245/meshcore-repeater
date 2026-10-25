@@ -102,9 +102,10 @@ def test_logging_validation(kwargs):
     assert 'SECRET' not in str(error.value)
 
 
-async def test_periodic_statistics_in_runtime():
+async def test_periodic_statistics_in_runtime(monkeypatch):
     import asyncio
     from meshcore_repeater.cli import run
+    import meshcore_repeater.cli as cli
     from meshcore_repeater.config import Config, RadioConfig
     class Radio:
         _receive_ready = True
@@ -120,6 +121,20 @@ async def test_periodic_statistics_in_runtime():
         def cleanup(self):
             pass
     lines, stop = [], asyncio.Event()
+    waiting, tick = asyncio.Event(), asyncio.Event()
+    async def sleep(delay):
+        if delay == 10:
+            waiting.set()
+            await tick.wait()
+            tick.clear()
+        else:
+            await asyncio.Event().wait()  # passive status timer, cancelled on exit
+    async def to_thread(function, *args):
+        # The radio is a synchronous no-I/O stub. Thread/executor lifecycle is
+        # covered by the existing loopback tests, not this timer test.
+        return function(*args)
+    monkeypatch.setattr(cli, 'asyncio', SimpleNamespace(**(vars(asyncio) | {
+        'sleep': sleep, 'to_thread': to_thread})))
     cfg = Config((RadioConfig('mock', 'unused.invalid'),),
                  logging=LoggingConfig(statistics_interval=10), format='jsonl')
     def emit(line):
@@ -127,6 +142,16 @@ async def test_periodic_statistics_in_runtime():
         lines.append(item)
         if item['event'] == 'statistics':
             stop.set()
-    await asyncio.wait_for(run(cfg, stop, factory=Radio, emit=emit), 12)
+    task = asyncio.create_task(run(cfg, stop, factory=Radio, emit=emit))
+    try:
+        await asyncio.wait_for(waiting.wait(), 1)
+        assert not any(e['event'] == 'statistics' for e in lines)
+        tick.set()
+        await asyncio.wait_for(task, 1)
+    finally:
+        stop.set()
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
     assert len([e for e in lines if e['event'] == 'statistics']) == 2  # periodic + shutdown
     assert lines[-1]['event'] == 'shutdown'

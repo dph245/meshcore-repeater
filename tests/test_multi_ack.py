@@ -180,7 +180,7 @@ async def test_every_frame_debits_budget_and_serializes_after_stall():
         release.set()
         await settle(d)
         assert len(debits) == 4
-        assert all(b-a >= .095 for a,b in zip(ended, started[1:]))
+        assert all(b-a >= .095 for a,b in zip(started, started[1:]))
     finally:
         release.set()
         await d.close()
@@ -209,13 +209,57 @@ async def test_queue_capacity_and_reconnect():
         await d.close()
 
 
-async def test_exception_in_extra_does_not_cancel_final():
+async def test_exception_in_extra_does_not_cancel_final(caplog):
+    caplog.set_level('DEBUG')
     d, radio, _, identity, _ = setup(1)
     radio.send.side_effect = [ConnectionError('sensitive'), {'airtime_ms': 1}]
     try:
         await d._process_received_packet(raw_packet(3, 1, identity.get_public_key()[:1], ACK), -70, 5)
         await settle(d)
         assert radio.send.await_count == 2
+        assert 'sensitive' not in caplog.text
         assert radio.send.await_args.args[0] == raw_packet(3, 1, b'', ACK)
+    finally:
+        await d.close()
+
+
+@pytest.mark.parametrize('queue_wait', [0, 5])
+@pytest.mark.parametrize('remaining', [None, 0, 1, 15])
+async def test_reference_timing_with_airtime_and_queue(monkeypatch, queue_wait, remaining):
+    """Virtual time isolates planned spacing from airtime and admission stalls."""
+    from types import SimpleNamespace
+    import meshcore_repeater.repeater as adapter
+    d, radio, tx, identity, _ = setup(2, 300)
+    clock, starts = [1000.0], []
+    async def sleep(delay):
+        clock[0] += delay
+        await asyncio.sleep(0)
+    monkeypatch.setattr(adapter, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(adapter, 'asyncio', SimpleNamespace(**(vars(asyncio) | {'sleep': sleep})))
+    d._client_repeat_delay_ms = lambda p: getattr(p, '_ack_receive_delay', 0)
+    original_budget = d._await_tx_budget
+    first = True
+    async def budget(packet):
+        nonlocal first
+        if first:
+            clock[0] += queue_wait
+            first = False
+        await original_budget(packet)
+    d._await_tx_budget = budget
+    async def send(raw):
+        starts.append(clock[0])
+        clock[0] += .05  # 50ms RF occupancy must not add 50ms to spacing.
+        return {'airtime_ms': 50}
+    radio.send.side_effect = send
+    payload = ACK if remaining is None else bytes([(remaining << 4) | 3]) + ACK
+    try:
+        await d._process_received_packet(raw_packet(3 if remaining is None else 10, 1,
+                                        identity.get_public_key()[:1], payload), -70, 5)
+        await settle(d)
+        initial = 1000 + queue_wait + (0 if remaining is None else (remaining + 1) * .3)
+        assert starts == pytest.approx([initial, initial + .3, initial + .6])
+        for item, call in zip(tx, radio.send.await_args_list):
+            import hashlib
+            assert item['planned_raw_sha256'] == hashlib.sha256(call.args[0]).hexdigest()
     finally:
         await d.close()
