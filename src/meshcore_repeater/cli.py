@@ -12,7 +12,7 @@ from .radio import RxOnlyRadio, RepeaterRadio
 from .identity import create_identity, load_identity
 from .repeater import Backend, ManagedDispatcher
 from .diagnostics import RoutingTrace, now
-from .mqtt import Publisher
+from .mqtt import Publisher, observer_metadata
 from .noise import NoiseMonitor
 from .event_logging import EventLogger
 
@@ -72,6 +72,7 @@ async def run(config, stop, *, factory=None, emit=print, enable_rf_tx=False):
             if isinstance(config.mqtt, tuple):
                 publisher.client_id += f"-{index + 1}"
             publisher.identity = identity
+            publisher.status_metadata = observer_metadata(config.radio)
             publishers.append(publisher)
             publisher.start()
         for entry in config.radios:

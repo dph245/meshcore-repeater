@@ -11,7 +11,7 @@ from openhop_core.protocol import LocalIdentity
 from meshcore_repeater.cli import run
 from meshcore_repeater.config import Config, RadioConfig, load_config
 from meshcore_repeater.identity import create_identity
-from meshcore_repeater.mqtt import MQTTConfig, Publisher, rx_message
+from meshcore_repeater.mqtt import MQTTConfig, Publisher, rx_message, observer_metadata
 from meshcore_repeater.observer import record
 from test_mqtt_observing import Broker, until, reception
 from test_observer import Modem, rx_frame, mesh_packet
@@ -112,7 +112,7 @@ async def test_two_repeaters_two_brokers_independent(tmp_path, monkeypatch, fail
         await until(lambda: len(publishers) == 4)
         assert len({p.client_id for p in publishers}) == 4
         healthy = [p for i, p in enumerate(publishers) if i % 2 != failed]
-        await until(lambda: all(p.published == 3 for p in healthy))
+        await until(lambda: all(p.published == 4 for p in healthy))
         if failed is not None:
             broken = publishers[failed::2]
             await until(lambda: all(p.failures for p in broken))
@@ -122,17 +122,19 @@ async def test_two_repeaters_two_brokers_independent(tmp_path, monkeypatch, fail
             assert all(p.dropped == 9 and p.queue.qsize() == 4 for p in broken)
             for p in healthy:
                 p.observe(reception(), record(reception())['meshcore_id'])
-            await until(lambda: all(p.published == 4 for p in healthy))
+            await until(lambda: all(p.published == 5 for p in healthy))
             assert all(p.failures == p.dropped == 0 for p in healthy)
             brokers[failed].reject = False
-            await until(lambda: all(p.published == 4 for p in broken), timeout=8)
+            await until(lambda: all(p.published == 5 for p in broken), timeout=8)
         else:
             # Same serialized receptions, hashes, identities, RSSI and SNR.
             ordered = lambda b: sorted((topic, json.dumps(payload, sort_keys=True), flags)
-                                       for topic, payload, flags in b.messages)
+                                       for topic, payload, flags in b.messages if topic.endswith("/packets"))
             assert ordered(brokers[0]) == ordered(brokers[1])
             assert {m[1]['origin_id'] for m in brokers[0].messages} == set(keys)
-            assert len(brokers[0].messages) == 6
+            assert len(brokers[0].messages) == 8
+            assert all(len([m for m in b.messages if m[0].endswith("/status")]) == 2
+                       for b in brokers)
     finally:
         for stop in stops:
             stop.set()
@@ -282,20 +284,24 @@ async def test_real_paho_wss_jwt_on_local_tls_peer(tmp_path, monkeypatch):
     server = await asyncio.start_server(handle, '127.0.0.1', 0, ssl=context)
     publisher = Publisher(jwt_config(host='127.0.0.1', port=server.sockets[0].getsockname()[1],
                                      keepalive=55), 'West', key, identity=identity)
+    publisher.status_metadata = observer_metadata(None)
     publisher.start()
     try:
         publisher.observe(reception(), record(reception())['meshcore_id'])
-        await until(lambda: publisher.published == 1 or errors)
+        await until(lambda: publisher.published == 2 or errors)
         assert not errors
         assert connects == [publisher.client_id]
-        assert messages == [(publisher.topic + '/packets',
+        assert messages[1:] == [(publisher.topic + '/packets',
                             rx_message(reception(), 'West', key, record(reception())['meshcore_id']))]
+        assert messages[0][0] == publisher.topic + '/status'
+        assert messages[0][1]['client_version'].startswith('meshcore-repeater/')
         publisher.token_refresh_at = 0
         await until(lambda: publisher.connections == 2 or errors)
         publisher.observe(reception(), record(reception())['meshcore_id'])
-        await until(lambda: publisher.published == 2 or errors)
+        await until(lambda: publisher.published == 4 or errors)
         assert not errors and publisher.failures == 0 and publisher.renewals == 1
-        assert messages[0] == messages[1]
+        assert messages[1] == messages[3]
+        assert messages[2][0] == publisher.topic + "/status"
     finally:
         await asyncio.to_thread(publisher.close)
         server.close()

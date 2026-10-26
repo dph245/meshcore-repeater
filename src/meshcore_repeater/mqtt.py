@@ -1,6 +1,8 @@
 """Observer-compatible MQTT, isolated from the radio event loop by a bounded queue."""
 from .config_errors import ConfigurationError
 from dataclasses import dataclass
+from datetime import datetime, timezone
+from importlib.metadata import version
 import base64
 import json
 import logging
@@ -68,6 +70,18 @@ class MQTTConfig:
             raise ConfigurationError("Invalid MQTT topic or client_id length")
 
 
+def observer_metadata(radio_config):
+    software_version = version("meshcore-repeater")
+    metadata = dict(model="meshcore-repeater", firmware_version=software_version,
+                    client_version="meshcore-repeater/" + software_version)
+    if radio_config is not None:
+        # Observer wire format: MHz, kHz, SF, CR. Configured values, no readback.
+        metadata["radio"] = (f"{radio_config.frequency_hz / 1e6:.6f},"
+                             f"{radio_config.bandwidth_hz / 1e3:.1f},"
+                             f"{radio_config.spreading_factor},{radio_config.coding_rate}")
+    return metadata
+
+
 def rx_message(rx, name, public_key, meshcore_id):
     # No parsing, reconstruction, filtering or deduplication of the packet.
     message = dict(origin=name, origin_id=public_key, timestamp=rx.timestamp,
@@ -84,6 +98,8 @@ class Publisher:
     def __init__(self, config, name, public_key, *, client_factory=None, identity=None):
         self.config, self.name, self.public_key = config, name, public_key
         self.identity = identity
+        self.status_metadata = None
+        self.status_interval = 300.0
         self.token_expires_at = 0
         self.token_refresh_at = 0
         self.renewals = 0
@@ -188,6 +204,7 @@ class Publisher:
                 self.connections += 1
                 LOG.info("MQTT client=%s connected", self.client_id)
                 stable_since = time.monotonic()
+                next_status = stable_since
                 while not self.stopping.is_set():
                     if self._renewal_due():
                         self.renewals += 1
@@ -200,17 +217,26 @@ class Publisher:
                         backoff = 1.0
                     if client.loop(timeout=0.05) != 0:
                         raise ConnectionError()
-                    try:
-                        created, leaf, payload, retain = self.queue.get_nowait()
-                    except queue.Empty:
-                        continue
-                    if time.monotonic() - created > self.config.max_age:
-                        self.expired += 1
-                        continue
+                    if self.status_metadata is not None and time.monotonic() >= next_status:
+                        leaf, retain = "status", True
+                        payload = dict(status="online", timestamp=datetime.now(timezone.utc).isoformat(),
+                                       origin=self.name, origin_id=self.public_key)
+                        next_status = time.monotonic() + self.status_interval
+                    else:
+                        try:
+                            created, leaf, payload, retain = self.queue.get_nowait()
+                        except queue.Empty:
+                            continue
+                        if time.monotonic() - created > self.config.max_age:
+                            self.expired += 1
+                            continue
                     inflight = True
                     if leaf == "packets":
                         rx, meshcore_id = payload
                         payload = rx_message(rx, self.name, self.public_key, meshcore_id)
+                    if leaf == "status" and self.status_metadata is not None:
+                        # Also enrich noise updates: a retained update replaces the entire message.
+                        payload = dict(payload, **self.status_metadata)
                     info = client.publish(self.topic + "/" + leaf,
                                           json.dumps(payload, allow_nan=False, separators=(",", ":")),
                                           qos=1, retain=retain)

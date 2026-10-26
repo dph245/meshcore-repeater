@@ -162,3 +162,47 @@ nur die Test-Synchronisierung, nicht das Funk- oder Routingverhalten.
   eingelesen und geprüft.
 - `git diff --check` ohne Beanstandung.
 - Keine neuen Python-Abhängigkeiten, Container oder Deployment-Skripte.
+
+## Nachtrag: Observer-Metadaten im Status (26.10.2026)
+
+Der ursprüngliche Statuspfad lief ausschließlich über den optionalen Noise-Monitor
+und enthielt keine Radio- oder Software-Metadaten. Bei deaktiviertem Noise-Monitor
+fehlte sogar der gesamte Observer-Status. Das erklärt die fehlenden Angaben bei
+BSMesh.
+
+Jeder aktivierte MQTT-Publisher sendet jetzt nach erfolgreicher Verbindung
+(einschließlich Reconnect/JWT-Refresh) und alle 300 Sekunden einen retained
+QoS-1-Status auf dem bestehenden `/status`-Topic. Das läuft im bestehenden
+MQTT-Worker ohne zusätzliche Queue, Task oder Verbindung und unabhängig von RX
+und Noise-Floor. Auch Noise-Statusnachrichten erhalten die Metadaten, damit sie
+beim Ersetzen der retained Nachricht nicht verschwinden.
+
+Felder nach `MQTTBridge::publishStatus`, `MQTTPayloadBuilder::buildStatusMessage`
+und dem WiFi-Observer `MqttPayload.cpp` der oben genannten Referenzstände:
+
+- `model`: `meshcore-repeater` (der Software-Observer).
+- `firmware_version`: installierte Paketversion von `meshcore-repeater`.
+- `client_version`: `meshcore-repeater/<Paketversion>`.
+- `radio`: konfigurierte Frequenz in MHz mit sechs Nachkommastellen, Bandbreite
+  in kHz mit einer Nachkommastelle, SF, CR; beispielsweise
+  `869.618000,62.5,8,8`.
+- Weiterhin `status`, `timestamp`, `origin` und vollständiges `origin_id`.
+
+Die Version wird aus den installierten Python-Paketmetadaten gelesen, nicht aus
+`radio.expected_firmware`: Letzteres ist eine Modem-Erwartung, keine ausgelesene
+Observer-Version. Das `radio`-Feld wird nur bei expliziter `[radio]`-Konfiguration
+angegeben. Ohne diese werden keine Funkparameter aus Airtime-Schätzungen erfunden.
+Die Angaben beschreiben die Konfiguration, kein Hardware-Readback; in observe/
+simulate werden dadurch keine Funkparameter gesetzt. Periodische Metadaten
+enthalten keine erfundenen oder erneut als frisch ausgegebenen Noise-Werte.
+
+RX-Payloads und Hashes bleiben unverändert. Der Zähler `published` umfasst wie
+bisher Pakete und Statusmeldungen; hinzu kommen nun die automatischen Statusmeldungen.
+Die lokalen Tests prüfen Radio-Einheiten, Paketversion, Status ohne Noise/RX,
+periodische retained Nachrichten, angereicherte Noise-Updates sowie Status nach
+JWT-Refresh über einen echten lokalen TLS/WebSocket-Testpeer.
+
+Validierung des Nachtrags: gezielte MQTT-Tests **68 passed in 9.72s**;
+vollständige Projekttestsuite `.venv/bin/pytest -q`: **993 passed in 51.10s**.
+`git diff --check` ohne Beanstandung. Kein Deployment, keine produktiven
+Brokerkontakte und keine Funksendungen.
