@@ -13,7 +13,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["pytest>=8", "pytest-asyncio>=0.23"]
+test = ["pytest>=8", "pytest-asyncio>=0.23", "meshcore==2.3.7"]
 
 [project.scripts]
 meshcore-repeater = "meshcore_repeater.cli:main"

@@ -25,8 +25,29 @@ class RadioConfig:
 
 
 @dataclass(frozen=True)
+class CompanionConfig:
+    enabled: bool = False
+    name: str = "Virtual Companion"
+    identity_path: str = "identity/companion.key"
+    bind_host: str = "127.0.0.1"
+    tcp_port: int = 5000
+
+    def __post_init__(self):
+        if type(self.enabled) is not bool:
+            raise ConfigurationError("companion.enabled: expected boolean")
+        if not _text(self.name) or len(self.name.encode("utf-8")) > 31:
+            raise ConfigurationError("companion.name: expected 1..31 UTF-8 bytes without control characters")
+        for name in ("identity_path", "bind_host"):
+            if not _text(getattr(self, name)):
+                raise ConfigurationError(f"companion.{name}: expected non-empty text without control characters")
+        if type(self.tcp_port) is not int or not 1 <= self.tcp_port <= 65535:
+            raise ConfigurationError("companion.tcp_port: expected integer 1..65535")
+
+
+@dataclass(frozen=True)
 class Config:
     radios: tuple[RadioConfig, ...]
+    companion: CompanionConfig = field(default_factory=CompanionConfig)
     ack: AckConfig = field(default_factory=AckConfig)
     logging: LoggingConfig = field(default_factory=LoggingConfig)
     mqtt: MQTTConfig | tuple[MQTTConfig, ...] = field(default_factory=MQTTConfig)
@@ -48,6 +69,8 @@ class Config:
     airtime_budget_factor: float = 99.0
 
     def __post_init__(self):
+        if not isinstance(self.companion, CompanionConfig):
+            raise ConfigurationError("companion must be a CompanionConfig")
         if not isinstance(self.ack, AckConfig) or not isinstance(self.logging, LoggingConfig):
             raise ConfigurationError("Invalid ack/logging configuration")
         if (not isinstance(self.mqtt, (MQTTConfig, tuple))
@@ -152,7 +175,8 @@ def load_config(path: str | Path) -> Config:
         data["identity_path"] = data.pop("private_key_file")
     _keys(data, Config.__dataclass_fields__)
     for section, cls in (("mqtt", MQTTConfig), ("noise_floor", NoiseConfig),
-                         ("ack", AckConfig), ("logging", LoggingConfig)):
+                         ("ack", AckConfig), ("logging", LoggingConfig),
+                         ("companion", CompanionConfig)):
         if section in data:
             if section == "mqtt" and isinstance(data[section], list):
                 brokers = tuple(_construct(cls, entry, f"mqtt[{i}]")

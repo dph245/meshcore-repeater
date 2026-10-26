@@ -315,3 +315,10 @@ keine zusätzliche ACK-Aussendung; lokale Paketdiagnose erfordert jetzt
 OnAir und BSMesh können gleichzeitig über unabhängige `[[mqtt]]`-Einträge
 arbeiten. Bestehendes `[mqtt]` bleibt gültig. [Konfiguration, JWT-Referenzabgleich
 und Tests für Sprint 3i](docs/sprint-3i.md).
+
+## Virtueller Companion: Basisanschluss (Sprint 3k-A)
+
+Ein optionaler, standardmäßig deaktivierter TCP-Companion besitzt eine eigene
+Identität und beantwortet den Basis-Handshake ohne Funkzugriff.
+[Umfang, Konfiguration, Offline-Tests und offene 3k-B-Abnahme](docs/sprint-3k-a.md).
+Das vollständige RemoteTerm-Setup ist in diesem Zwischenstand noch nicht verfügbar.

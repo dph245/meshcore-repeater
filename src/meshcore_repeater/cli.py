@@ -5,6 +5,7 @@ import logging
 import os
 import signal
 
+from .companion import start_companion
 from .config import load_config
 from .config_errors import ConfigurationError
 from .observer import record
@@ -32,6 +33,7 @@ async def run(config, stop, *, factory=None, emit=print, enable_rf_tx=False):
     radios = []
     dispatcher = None
     maintenance = None
+    companion = None
     publishers = []
     noise_tasks = []
     from .runtime import publish_status
@@ -138,12 +140,16 @@ async def run(config, stop, *, factory=None, emit=print, enable_rf_tx=False):
                 noise_tasks.append(asyncio.create_task(monitor.run()))
             if dispatcher is not None:
                 dispatcher.local_services.start()
+        if not stop.is_set():
+            companion = await start_companion(config, identity)
         while not stop.is_set():
             try:
                 await asyncio.wait_for(stop.wait(), config.heartbeat_interval)
             except TimeoutError:
                 await asyncio.gather(*(radio.heartbeat() for radio in radios))
     finally:
+        if companion is not None:
+            await companion.stop()
         for task in noise_tasks:
             task.cancel()
         await asyncio.gather(*noise_tasks, return_exceptions=True)

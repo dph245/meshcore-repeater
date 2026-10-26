@@ -131,3 +131,12 @@ warning_interval = 60 # Sekunden, 1..3600
 # max_age = 60.0
 # Listen-Client-IDs erhalten automatisch -1, -2, ...; [mqtt] bleibt unverändert.
 # Vollständige Anleitung: docs/sprint-3i.md
+
+# Connection-only MeshCore TCP endpoint; no companion RF traffic in Sprint 3k-A.
+# Requires an existing, separately created private identity and explicit [radio].
+[companion]
+enabled = false
+name = "Virtual Companion"
+identity_path = "identity/companion.key"
+bind_host = "127.0.0.1"
+tcp_port = 5000
