@@ -146,3 +146,19 @@ Die Tests kontaktieren ausschließlich simulierte Broker und lokale Modems.
 Es gab kein Deployment, keinen Kontakt mit OnAir/BSMesh und keine Funksendung.
 Die Protokollkompatibilität ist durch Referenzabgleich und lokale Wire-Tests
 geprüft; eine produktive BSMesh-Annahme oder Verfügbarkeit wurde nicht getestet.
+
+Der bestehende Test `test_simulate_loopback_reconnect_retains_seen_cache` wartet
+nun ausdrücklich auf die Empfangsbereitschaft des lokalen Treibers nach
+`RX_START`. Zuvor konnte das Testpaket vor Ende des Reconnect-Hooks eintreffen
+und korrekt als `policy_blocked` statt als Duplikat erscheinen. Geändert wurde
+nur die Test-Synchronisierung, nicht das Funk- oder Routingverhalten.
+
+### Abschließendes Ergebnis (26.10.2026)
+
+- Vollständige Projekttestsuite: `.venv/bin/pytest -q` — **991 passed in 50.90s**.
+- Darin enthalten: 16 neue Tests/Parametervarianten in `test_mqtt_multi.py`.
+- `meshcore-repeater --config config.example.toml --check-config` erfolgreich;
+  das Zwei-Broker-TOML aus dieser Anleitung ebenfalls offline mit `load_config`
+  eingelesen und geprüft.
+- `git diff --check` ohne Beanstandung.
+- Keine neuen Python-Abhängigkeiten, Container oder Deployment-Skripte.
