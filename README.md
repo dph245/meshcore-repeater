@@ -282,8 +282,10 @@ Ursache, Logfelder, rekonstruierte Loopsequenzen und Regressionen:
 
 ## Docker-Produktionsbetrieb
 
-Für jede Instanz einen eigenen Checkout und eine `.env` nach `.env.example` verwenden.
-Die [Compose-Anleitung](docs/deployment.md) enthält Beispiele für `ost` und `west`.
+Ein gemeinsamer Checkout und ein Image versorgen `rodeland` und `ost`. Jede Instanz
+hat eine eigene `.env`, TOML-Regeln und bestehende Schlüssel unter `instances/`.
+Die [Sprint-3k-D-Anleitung](docs/sprint-3k-d.md) enthält Templates, Environment-Referenz
+und die manuelle Migration vom bisherigen Zwei-Checkout-Betrieb.
 [Identity-Import/Export](docs/identity.md) funktioniert direkt mit
 `python3 tools/identity.py import` bzw. `export`, ohne Installation auf dem Host.
 Die optionale Public-Key-Prüfung läuft separat im vorhandenen Docker-Image.
@@ -291,12 +293,14 @@ Die optionale Public-Key-Prüfung läuft separat im vorhandenen Docker-Image.
 Auf dem eingerichteten Raspberry Pi im Projektverzeichnis:
 
 ```bash
-docker compose up -d --build
+docker compose build rodeland
+docker compose up -d --no-deps rodeland
+docker compose up -d --no-deps ost
 docker compose logs -f --tail=100
 ```
 
-Konfiguration und bestehende Identity liegen außerhalb des Images an den in `.env`
-angegebenen Hostpfaden und werden schreibgeschützt eingebunden.
+Konfiguration und bestehende Identity liegen außerhalb des Images an den
+pro Service in `compose.yaml` angegebenen Hostpfaden und werden schreibgeschützt eingebunden.
 Einrichtung, Startprüfungen, Updates und Rückkehr zu einem früheren Git-Stand:
 [Docker-Compose-Anleitung](docs/deployment.md).
 

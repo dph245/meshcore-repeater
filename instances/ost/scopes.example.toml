@@ -1,0 +1,13 @@
+# Copy the existing routing_policy and regions tables here WITHOUT changes.
+# Omitting regions keeps legacy hop-only behavior; an empty [regions] does not!
+# These defaults are illustrative, not a replacement for your existing rules.
+[routing_policy]
+mode = "disabled"
+flood_max = 64
+flood_max_unscoped = 64
+flood_max_advert = 8
+
+# Keep an existing MQTT list's shape even after moving its scalar values to .env:
+# [[mqtt]]
+# [[mqtt]]
+# Additional brokers can retain their complete [[mqtt]] tables here.

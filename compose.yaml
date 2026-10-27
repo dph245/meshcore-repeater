@@ -1,39 +1,70 @@
-name: meshcore-repeater-${REPEATER_SUFFIX:?Set a unique REPEATER_SUFFIX}
+name: meshcore-repeater
+x-runtime: &runtime
+  image: meshcore-repeater:local
+  pull_policy: never
+  user: "10001:10001"
+  read_only: true
+  init: true
+  restart: unless-stopped
+  stop_grace_period: 45s
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,size=16m,mode=1777
+    - /run/meshcore-repeater:rw,noexec,nosuid,size=1m,uid=10001,gid=10001,mode=0700
+  healthcheck:
+    disable: true
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "3"
 services:
-  repeater:
+  rodeland:
+    <<: *runtime
     build: .
-    image: meshcore-repeater-${REPEATER_SUFFIX:?Set a unique REPEATER_SUFFIX}:local
-    container_name: meshcore-repeater-${REPEATER_SUFFIX:?Set a unique REPEATER_SUFFIX}
-    user: "10001:10001"
-    read_only: true
-    init: true
-    restart: unless-stopped
-    stop_grace_period: 45s
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    tmpfs:
-      - /tmp:rw,noexec,nosuid,size=16m,mode=1777
-      - /run/meshcore-repeater:rw,noexec,nosuid,size=1m,uid=10001,gid=10001,mode=0700
+    env_file: ./instances/rodeland/.env
     volumes:
       - type: bind
-        source: ${REPEATER_CONFIG_PATH:?Set an absolute REPEATER_CONFIG_PATH}
+        source: ./instances/rodeland/scopes.toml
         target: /etc/meshcore-repeater/config.local.toml
         read_only: true
         bind:
           create_host_path: false
       - type: bind
-        source: ${REPEATER_IDENTITY_PATH:?Set an absolute REPEATER_IDENTITY_PATH}
+        source: ./instances/rodeland/identity.key
         target: /etc/meshcore-repeater/identity.key
         read_only: true
         bind:
           create_host_path: false
-    healthcheck:
-      disable: true
-    environment:
-      MQTT_USERNAME: ${MQTT_USERNAME:-}
-      MQTT_PASSWORD: ${MQTT_PASSWORD:-}
-    logging:
-      driver: json-file
-      options:
-        max-size: 10m
-        max-file: "3"
+      - type: bind
+        source: ./instances/rodeland/companion.key
+        target: /etc/meshcore-repeater/companion.key
+        read_only: true
+        bind:
+          create_host_path: false
+    # Replace loopback with the repeater Pi's LAN IP only after restricting access.
+    ports: ["127.0.0.1:5000:5000"]
+  ost:
+    <<: *runtime
+    env_file: ./instances/ost/.env
+    volumes:
+      - type: bind
+        source: ./instances/ost/scopes.toml
+        target: /etc/meshcore-repeater/config.local.toml
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./instances/ost/identity.key
+        target: /etc/meshcore-repeater/identity.key
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./instances/ost/companion.key
+        target: /etc/meshcore-repeater/companion.key
+        read_only: true
+        bind:
+          create_host_path: false
+    ports: ["127.0.0.1:5001:5000"]

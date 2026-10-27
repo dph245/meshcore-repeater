@@ -27,3 +27,8 @@ htmlcov/
 
 # Exported private identities
 *.hex
+
+# Instance-local files: only reviewed templates belong in Git.
+instances/*/*
+!instances/*/.env.example
+!instances/*/scopes.example.toml

@@ -1,6 +1,8 @@
-"""Strict TOML configuration; credentials come only from the environment."""
+"""Typed configuration: environment overrides TOML, then model defaults."""
 from dataclasses import MISSING, dataclass, field
 import math
+import os
+from typing import get_args
 from pathlib import Path
 import tomllib
 
@@ -160,7 +162,80 @@ def _seconds(value):
     return type(value) in (int, float) and 0.05 <= value <= 300 and math.isfinite(value)
 
 
-def load_config(path: str | Path) -> Config:
+
+def environment_options():
+    """Scalar bindings derived from the existing models; no duplicate defaults."""
+    models = (("", Config, ()), ("MODEM_", RadioConfig, ("radios", 0)),
+              ("RADIO_", RFConfig, ("radio",)),
+              ("COMPANION_", CompanionConfig, ("companion",)),
+              ("ACK_", AckConfig, ("ack",)), ("LOGGING_", LoggingConfig, ("logging",)),
+              ("NOISE_FLOOR_", NoiseConfig, ("noise_floor",)),
+              ("REPEATER_", RepeaterConfig, ("repeater",)),
+              ("ROUTING_POLICY_", RoutingPolicyConfig, ("routing_policy",)),
+              ("REGIONS_", RegionsConfig, ("regions",)),
+              ("MQTT_1_", MQTTConfig, ("mqtt", 0)),
+              ("MQTT_2_", MQTTConfig, ("mqtt", 1)))
+    options = {}
+    for prefix, model, path in models:
+        for name, option in model.__dataclass_fields__.items():
+            types = get_args(option.type) or (option.type,)
+            scalar = [t for t in types if t in (str, int, float, bool)]
+            if len(scalar) == 1 and all(t in (str, int, float, bool, type(None)) for t in types):
+                options["MCR_" + prefix + name.upper()] = (path + (name,), scalar[0])
+    return options
+
+
+def _environment(data, environ):
+    options = environment_options()
+    credentials = {f"MCR_MQTT_{i}_{kind}": ("mqtt", i - 1, kind.lower() + "_env")
+                   for i in (1, 2) for kind in ("USERNAME", "PASSWORD")}
+    if any(key.startswith("MCR_") and key not in options and key not in credentials
+           for key in environ):
+        raise ConfigurationError("Environment: unknown MCR_ option (check variable names)")
+    for variable in (*options, *credentials):
+        if variable not in environ:
+            continue
+        if variable in credentials:
+            path, value = credentials[variable], variable
+        else:
+            path, kind = options[variable]
+            raw = environ[variable]
+            try:
+                if kind is bool:
+                    if raw.lower() not in ("true", "false", "1", "0"):
+                        raise ValueError
+                    value = raw.lower() in ("true", "1")
+                elif kind is int:
+                    value = int(raw, 16) if raw.lower().startswith("0x") else int(raw)
+                else:
+                    value = kind(raw)
+                if kind is float and not math.isfinite(value):
+                    raise ValueError
+            except (ValueError, TypeError, OverflowError):
+                raise ConfigurationError(f"{variable}: expected {kind.__name__}") from None
+        target = data
+        if path[0] in ("mqtt", "radios"):
+            section, index, name = path
+            entries = data.setdefault(section, {} if section == "mqtt" else [{}])
+            if isinstance(entries, dict) and section == "mqtt":
+                if index == 0 and not any(k.startswith("MCR_MQTT_2_") for k in environ):
+                    entries[name] = value
+                    continue
+                entries = data[section] = [entries]
+            if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
+                raise ConfigurationError(f"{section}: expected configuration tables")
+            while len(entries) <= index:
+                entries.append({})
+            target = entries[index]
+        else:
+            for section in path[:-1]:
+                target = target.setdefault(section, {})
+                if not isinstance(target, dict):
+                    raise ConfigurationError(f"{section}: expected a TOML table")
+        target[path[-1]] = value
+
+
+def load_config(path: str | Path, *, environ=None) -> Config:
     try:
         with open(path, "rb") as stream:
             data = tomllib.load(stream)
@@ -173,6 +248,7 @@ def load_config(path: str | Path) -> Config:
         if "identity_path" in data:
             raise ConfigurationError("Use only one of private_key_file and identity_path")
         data["identity_path"] = data.pop("private_key_file")
+    _environment(data, os.environ if environ is None else environ)
     _keys(data, Config.__dataclass_fields__)
     for section, cls in (("mqtt", MQTTConfig), ("noise_floor", NoiseConfig),
                          ("ack", AckConfig), ("logging", LoggingConfig),
