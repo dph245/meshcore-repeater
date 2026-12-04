@@ -1,5 +1,5 @@
 # All runtime dependencies, including transitive dependencies.
-openhop_core @ git+https://github.com/openhop-dev/openhop_core.git@e07722ea96093752ac8b3c6772d653f8b68224bf
+openhop_core @ git+https://github.com/openhop-dev/openhop_core.git@63f9d305a7de79b3356123c07fe7d2f8d3f1e448
 pycryptodome==3.23.0
 PyNaCl==1.6.2
 PyYAML==6.0.3

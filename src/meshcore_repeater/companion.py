@@ -5,12 +5,13 @@ import logging
 from openhop_core.companion import CompanionBridge, CompanionFrameServer
 from openhop_core.companion.constants import (
     CMD_APP_START, CMD_DEVICE_QUERY, CMD_GET_DEVICE_TIME, CMD_EXPORT_PRIVATE_KEY,
-    ERR_CODE_ILLEGAL_ARG, ERR_CODE_UNSUPPORTED_CMD, RESP_CODE_DISABLED,
+    ERR_CODE_ILLEGAL_ARG, ERR_CODE_UNSUPPORTED_CMD, RESP_CODE_DEVICE_INFO, RESP_CODE_DISABLED,
 )
 
 from .identity import load_identity
 
 logger = logging.getLogger(__name__)
+CONNECTION_PROTOCOL_VERSION = 13
 
 
 async def reject_tx(*args, **kwargs):
@@ -35,6 +36,13 @@ class ConnectionFrameServer(CompanionFrameServer):
 
     async def _disabled_export(self, data):
         self._write_frame(bytes([RESP_CODE_DISABLED]))
+
+    def _write_frame(self, data: bytes) -> None:
+        # Core v14 advertises local CLI support. This endpoint keeps its v13
+        # handshake and existing command allowlist while reusing Core's encoder.
+        if len(data) >= 2 and data[0] == RESP_CODE_DEVICE_INFO:
+            data = data[:1] + bytes([CONNECTION_PROTOCOL_VERSION]) + data[2:]
+        super()._write_frame(data)
 
     async def _handle_cmd(self, payload):
         if payload and payload[0] not in self._cmd_handlers:

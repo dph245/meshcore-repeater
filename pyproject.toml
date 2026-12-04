@@ -9,7 +9,7 @@ description = "Single-radio MeshCore forwarder with observe and simulation modes
 requires-python = ">=3.11"
 dependencies = [
   "paho-mqtt==2.1.0",
-  "openhop_core @ git+https://github.com/openhop-dev/openhop_core.git@e07722ea96093752ac8b3c6772d653f8b68224bf",
+  "openhop_core @ git+https://github.com/openhop-dev/openhop_core.git@63f9d305a7de79b3356123c07fe7d2f8d3f1e448",
 ]
 
 [project.optional-dependencies]
