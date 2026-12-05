@@ -1,5 +1,9 @@
 # Sprint 3k-D: ein Checkout, zwei unabhängige Repeater
 
+Dieses Dokument hält den damaligen Sprintstand und die weiterhin gültige
+Environment-Referenz fest. Die aktuelle Einrichtung mit Instanzverzeichnissen
+im Home-Verzeichnis steht in der [Deployment-Anleitung](deployment.md).
+
 Ein gemeinsames Image, zwei Prozesse und getrennte Modems, Konfigurationen und
 Identitäten. Paketverarbeitung, Routing, ACK, Airtime, MQTT-Payloads und
 Companion-Protokoll wurden nicht geändert. Kein Deployment oder Zugriff auf

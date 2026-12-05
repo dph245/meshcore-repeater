@@ -32,7 +32,7 @@ def _checked(stage, operation, *args):
     except FileNotFoundError:
         raise ProductionError(f'{stage}: file or parent directory missing; check bind mounts.') from None
     except PermissionError:
-        raise ProductionError(f'{stage}: permission denied; container UID/GID 10001 must be able to read it.') from None
+        raise ProductionError(f'{stage}: permission denied; container UID {os.getuid()} must be able to read it.') from None
     except IsADirectoryError:
         raise ProductionError(f'{stage}: expected a regular file, got a directory; check bind mounts.') from None
     except OSError:
@@ -43,9 +43,9 @@ def _checked(stage, operation, *args):
         # Allowlist our own identity errors; never echo parser or crypto errors.
         key_hints = {
             'Identity directory must be owned by this user with mode 0700':
-                'key_directory_permissions: parent must belong to UID 10001 with mode 0700.',
+                f'key_directory_permissions: parent must belong to UID {os.getuid()} with mode 0700.',
             'Identity must be a private, owned regular file with mode 0600':
-                'key_permissions: key must belong to UID 10001, mode 0600, regular file, one hard link.',
+                f'key_permissions: key must belong to UID {os.getuid()}, mode 0600, regular file, one hard link.',
             'Identity path must not contain symlinks':
                 'key_symlink: identity path must not contain symlinks.',
             'Invalid identity key length':

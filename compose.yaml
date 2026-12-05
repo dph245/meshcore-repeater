@@ -2,7 +2,7 @@ name: meshcore-repeater
 x-runtime: &runtime
   image: meshcore-repeater:local
   pull_policy: never
-  user: "10001:10001"
+  user: "${REPEATER_UID:-10001}:${REPEATER_GID:-10001}"
   read_only: true
   init: true
   restart: unless-stopped
@@ -11,7 +11,7 @@ x-runtime: &runtime
   security_opt: [no-new-privileges:true]
   tmpfs:
     - /tmp:rw,noexec,nosuid,size=16m,mode=1777
-    - /run/meshcore-repeater:rw,noexec,nosuid,size=1m,uid=10001,gid=10001,mode=0700
+    - /run/meshcore-repeater:rw,noexec,nosuid,size=1m,uid=${REPEATER_UID:-10001},gid=${REPEATER_GID:-10001},mode=0700
   healthcheck:
     disable: true
   logging:
@@ -23,48 +23,28 @@ services:
   rodeland:
     <<: *runtime
     build: .
-    env_file: ./instances/rodeland/.env
+    env_file:
+      - path: ${REPEATER_CONFIG_DIR:-${XDG_CONFIG_HOME:-${HOME}/.config}/meshcore-repeater}/rodeland/.env
+        required: false
     volumes:
       - type: bind
-        source: ./instances/rodeland/scopes.toml
-        target: /etc/meshcore-repeater/config.local.toml
-        read_only: true
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ./instances/rodeland/identity.key
-        target: /etc/meshcore-repeater/identity.key
-        read_only: true
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ./instances/rodeland/companion.key
-        target: /etc/meshcore-repeater/companion.key
+        source: ${REPEATER_CONFIG_DIR:-${XDG_CONFIG_HOME:-${HOME}/.config}/meshcore-repeater}/rodeland
+        target: /etc/meshcore-repeater
         read_only: true
         bind:
           create_host_path: false
     # Replace loopback with the repeater Pi's LAN IP only after restricting access.
-    ports: ["127.0.0.1:5000:5000"]
+    ports: ["${REPEATER_RODELAND_COMPANION_PUBLISH:-127.0.0.1:5000}:5000"]
   ost:
     <<: *runtime
-    env_file: ./instances/ost/.env
+    env_file:
+      - path: ${REPEATER_CONFIG_DIR:-${XDG_CONFIG_HOME:-${HOME}/.config}/meshcore-repeater}/ost/.env
+        required: false
     volumes:
       - type: bind
-        source: ./instances/ost/scopes.toml
-        target: /etc/meshcore-repeater/config.local.toml
+        source: ${REPEATER_CONFIG_DIR:-${XDG_CONFIG_HOME:-${HOME}/.config}/meshcore-repeater}/ost
+        target: /etc/meshcore-repeater
         read_only: true
         bind:
           create_host_path: false
-      - type: bind
-        source: ./instances/ost/identity.key
-        target: /etc/meshcore-repeater/identity.key
-        read_only: true
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ./instances/ost/companion.key
-        target: /etc/meshcore-repeater/companion.key
-        read_only: true
-        bind:
-          create_host_path: false
-    ports: ["127.0.0.1:5001:5000"]
+    ports: ["${REPEATER_OST_COMPANION_PUBLISH:-127.0.0.1:5001}:5000"]

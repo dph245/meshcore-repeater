@@ -282,10 +282,9 @@ Ursache, Logfelder, rekonstruierte Loopsequenzen und Regressionen:
 
 ## Docker-Produktionsbetrieb
 
-Ein gemeinsamer Checkout und ein Image versorgen `rodeland` und `ost`. Jede Instanz
-hat eine eigene `.env`, TOML-Regeln und bestehende Schlüssel unter `instances/`.
-Die [Sprint-3k-D-Anleitung](docs/sprint-3k-d.md) enthält Templates, Environment-Referenz
-und die manuelle Migration vom bisherigen Zwei-Checkout-Betrieb.
+Ein gemeinsamer Checkout und ein Image versorgen `rodeland` und `ost`.
+Jede Instanz bezieht ihre TOML-Konfiguration, bestehenden Schlüssel und
+bei Bedarf eine `.env` aus ihrem Verzeichnis unter `~/.config/meshcore-repeater/`.
 [Identity-Import/Export](docs/identity.md) funktioniert direkt mit
 `python3 tools/identity.py import` bzw. `export`, ohne Installation auf dem Host.
 Die optionale Public-Key-Prüfung läuft separat im vorhandenen Docker-Image.
@@ -293,15 +292,14 @@ Die optionale Public-Key-Prüfung läuft separat im vorhandenen Docker-Image.
 Auf dem eingerichteten Raspberry Pi im Projektverzeichnis:
 
 ```bash
-docker compose build rodeland
-docker compose up -d --no-deps rodeland
-docker compose up -d --no-deps ost
-docker compose logs -f --tail=100
+./tools/compose build
+./tools/compose run --rm --no-deps rodeland preflight
+./tools/compose up -d --no-build rodeland
+./tools/compose logs -f --tail=100 rodeland
 ```
 
-Konfiguration und bestehende Identity liegen außerhalb des Images an den
-pro Service in `compose.yaml` angegebenen Hostpfaden und werden schreibgeschützt eingebunden.
-Einrichtung, Startprüfungen, Updates und Rückkehr zu einem früheren Git-Stand:
+Compose bindet die Instanzdateien beim Start schreibgeschützt ein.
+Einrichtung, Übernahme bestehender Instanzen und Betrieb stehen in der
 [Docker-Compose-Anleitung](docs/deployment.md).
 
 ## Optionales MQTT-Observing (Sprint 3g / 3i)

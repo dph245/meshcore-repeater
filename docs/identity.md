@@ -29,13 +29,13 @@ bei Fehlern endet das Tool mit Status 1, ohne Schlüsselmaterial auszugeben.
 
 Die Public-Key-Ableitung benötigt die bereits im Repeater-Image vorhandene
 Kryptografiebibliothek. Für eine gerade importierte Datei beispielsweise im
-Repository ausführen (vorhandenes Image `meshcore-repeater-west:local` verwenden):
+Repository mit dem vorhandenen Image `meshcore-repeater:local` ausführen:
 
 ```bash
 docker run --rm --network none --read-only \
   --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges \
   --mount "type=bind,src=$(pwd)/identity-transfer,dst=/identity,readonly" \
-  --entrypoint python meshcore-repeater-west:local \
+  --entrypoint python meshcore-repeater:local \
   -m meshcore_repeater.identity_cli show-public --input /identity/identity.key
 ```
 
@@ -43,8 +43,8 @@ Das startet nur das Identity-Kommando ohne Netzwerkzugang, keinen Repeater.
 Es zeigt ausschließlich den Public Key an und prüft auch reservierte Routingpräfixe.
 Den angezeigten Public Key mit der bisherigen MeshCore-Identität vergleichen.
 `show-public` auf dem Host ohne Kryptografiebibliothek verweist auf diese Anleitung;
-Import und Export benötigen diese Bibliothek nicht. Compose und Dockerfile bleiben
-unverändert. Das bestehende `meshcore-identity`-Kommando im Image bleibt verfügbar.
+Import und Export benötigen diese Bibliothek nicht. Das Image enthält auch
+das Kommando `meshcore-identity`.
 
 Hexeingaben enthalten exakt 128 Hexzeichen, Groß-/Kleinschreibung ist beliebig;
 äußere Leerzeichen/Zeilenumbrüche werden entfernt. Export verwendet Kleinbuchstaben
@@ -75,6 +75,6 @@ Skalare werden abgelehnt, auch wenn einzelne Firmwareversionen sie akzeptieren.
 32-Byte-Seeds und das Format `seed || public-key` sind keine Importformate.
 Vorhandene 32-Byte-Dateien aus der bisherigen Identity-Erzeugung bleiben vom
 Repeater unterstützt, werden vom Konvertierungstool jedoch ausdrücklich abgelehnt.
-Es erzeugt bei Fehlern keine Ersatzidentität. Für Container die importierte Datei
-anschließend wie in [deployment.md](deployment.md) beschrieben für UID/GID 10001
-bereitstellen; Produktivdateien niemals versehentlich ersetzen.
+Es erzeugt bei Fehlern keine Ersatzidentität. Für Compose die importierte Datei
+wie in der [Deployment-Anleitung](deployment.md) beschrieben im privaten
+Instanzverzeichnis bereitstellen.

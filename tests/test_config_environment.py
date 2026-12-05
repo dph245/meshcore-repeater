@@ -134,12 +134,17 @@ def test_instances_have_independent_models(tmp_path):
     assert not configs[1].companion.enabled
 
 
-def test_compose_offline_validation_and_identity_isolation(tmp_path):
+def test_compose_offline_validation_and_identity_isolation(tmp_path, monkeypatch):
     if not shutil.which('docker'):
         pytest.skip('Docker Compose CLI unavailable')
     shutil.copy(ROOT / 'compose.yaml', tmp_path / 'compose.yaml')
+    config_dir = tmp_path / 'config'
+    monkeypatch.setenv('REPEATER_CONFIG_DIR', str(config_dir))
+    for variable in ('REPEATER_UID', 'REPEATER_GID',
+                     'REPEATER_RODELAND_COMPANION_PUBLISH', 'REPEATER_OST_COMPANION_PUBLISH'):
+        monkeypatch.delenv(variable, raising=False)
     for name in ('rodeland', 'ost'):
-        directory = tmp_path / 'instances' / name
+        directory = config_dir / name
         directory.mkdir(parents=True)
         shutil.copy(ROOT / 'instances' / name / '.env.example', directory / '.env')
     # config parses locally: no daemon, modem, keys or broker is contacted.
@@ -149,7 +154,6 @@ def test_compose_offline_validation_and_identity_isolation(tmp_path):
     services = json.loads(result.stdout)['services']
     assert set(services) == {'rodeland', 'ost'}
     assert sum('build' in svc for svc in services.values()) == 1
-    sources = []
     for name, svc in services.items():
         assert svc['image'] == 'meshcore-repeater:local'
         assert svc['user'] == '10001:10001' and svc['read_only']
@@ -161,11 +165,10 @@ def test_compose_offline_validation_and_identity_isolation(tmp_path):
         assert svc['logging']['options']['max-file'] == '3'
         assert svc['environment']['MCR_NAME'] == name
         assert svc['ports'][0]['host_ip'] == '127.0.0.1'
-        mounts = svc['volumes']
-        assert all(m['read_only'] and not m.get('bind', {}).get('create_host_path', False) for m in mounts)
-        assert {Path(m['target']).name for m in mounts} == {'config.local.toml', 'identity.key', 'companion.key'}
-        sources.append({m['source'] for m in mounts})
-    assert sources[0].isdisjoint(sources[1])
+        mount, = svc['volumes']
+        assert mount['source'] == str(config_dir / name)
+        assert mount['target'] == '/etc/meshcore-repeater'
+        assert mount['read_only'] and not mount['bind']['create_host_path']
     assert services['rodeland']['ports'][0]['published'] != services['ost']['ports'][0]['published']
 
 

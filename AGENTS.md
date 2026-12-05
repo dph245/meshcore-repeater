@@ -23,8 +23,13 @@
   RF-Parameter bei jeder Verbindung erneut. Das SET/GET-Echo bestätigt die
   Firmwareparameter. Siehe [RF-Konfiguration](docs/radio-configuration.md).
 - `compose.yaml` nutzt ein gemeinsames Image für `rodeland` und `ost` mit
-  getrennten Konfigurationen und Identitäten. Bestehende Schlüssel bei Updates
-  übernehmen und Zugangsdaten aus Logs und Git heraushalten. Siehe
+  getrennten Instanzverzeichnissen unter `~/.config/meshcore-repeater`
+  (alternativ `XDG_CONFIG_HOME` oder `REPEATER_CONFIG_DIR`). Compose bindet
+  sie schreibgeschützt ein. `tools/compose` setzt UID/GID für den Zugriff
+  auf die privaten Dateien und den Status-tmpfs. Pro Instanz ist
+  `config.local.toml` erforderlich, auch wenn sie bei bestehender `.env`
+  leer bleibt. Bestehende Schlüssel bei Updates übernehmen und Zugangsdaten
+  aus Logs und Git heraushalten. Siehe
   [Deployment](docs/deployment.md) und [Identitäten](docs/identity.md).
 - Build und Laufzeit teilen im `Dockerfile` das per Multiarch-Digest fixierte
   Python-Image und den pip-Pin. Nach Updates das gebaute Image mit
